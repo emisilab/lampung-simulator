@@ -1,6 +1,6 @@
 # Panduan Kontribusi
 
-Makasih sudah mau ikut membangun Lampung Simulator! Bahasa Indonesia atau Inggris, dua-duanya boleh.
+Terima kasih sudah mau berkontribusi. Issue dan pull request boleh ditulis dalam bahasa Indonesia atau Inggris.
 
 ## Lapor bug atau usul fitur
 Buka [issue](https://github.com/joeinus134131/lampung-simulator/issues) dan isi templatnya.
@@ -23,7 +23,7 @@ Satu PR untuk satu hal. Kalau ada perubahan tampilan, sertakan screenshot atau v
 
 ## Menambah atau mengubah dialog
 Setiap kalimat dialog butuh rekaman. Kalau kamu pakai macOS dan punya ffmpeg, jalankan `npm run voices`
-dan ikutkan perubahan di `public/voice/`. Kalau tidak, tidak apa-apa: tulis di PR bahwa rekamannya belum ada.
+dan ikutkan perubahan di `public/voice/`. Kalau tidak, tulis di PR bahwa rekamannya belum ada.
 Tes kelengkapan rekaman di CI hanya memberi peringatan dan tidak memblokir PR.
 
 ## Konten
