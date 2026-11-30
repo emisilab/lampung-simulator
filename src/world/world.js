@@ -4,7 +4,7 @@ import { Scenery } from './scenery.js';
 import { planZones } from './zones.js';
 import { planSettlement } from './settlement.js';
 import { buildRoads } from './roadmesh.js';
-import { PLACES, VILLAGES, DOCKS, place, village, ISLANDS, WORLD_HALF } from './geo.js';
+import { PLACES, VILLAGES, DOCKS, GATES, LOCALITIES, ROAD_SPECS, place, village, gate, ISLANDS, WORLD_HALF } from './geo.js';
 import { bake, boat, box, cyl, ball, group } from './models.js';
 import * as L from './landmarks.js';
 import { planSigns } from './signs.js';
@@ -29,6 +29,7 @@ export class World {
     this.buildSea();
     this.buildLandmarks();
     this.buildDocks();
+    this.buildGateways();
     this.buildTowns();
     this.settlement = planSettlement(this.terrain, this.zones, this.blockers);
     this.dynamic = new Map(); // benda padat dari petak yang sedang dimuat
@@ -127,11 +128,12 @@ export class World {
     };
 
     // Ikon utama Bandar Lampung & Menara Siger Bakauheni
-    this.add(L.tuguGajah(), ...safeNear(place('balam'), 28, 22, 13), { collide: [[0, 0, 11.4]], clear: 17 });
+    this.add(L.tuguGajah(), ...safeNear(place('balam'), 28, 22, 16), { collide: [[0, 0, 11.4]], clear: 17 });
     this.add(L.nuwoSesat(), ...safeNear(place('balam'), -14, -24, 12), { collide: circles([[-5.2, 0], [0, 0], [5.2, 0]], 3.8), clear: 15 });
-    this.add(L.menaraSiger(), ...at('siger', 0, -16), { collide: circles([[-10, 0], [0, 0], [10, 0]], 7.5), clear: 28 });
-    this.add(L.gapura('BAKAUHENI · TITIK NOL SUMATRA'), ...at('siger', -24, 10), { rot: Math.PI / 2, collide: [[-7.8, 0, 1.1], [7.8, 0, 1.1]], clear: 11 });
-    this.add(L.mercusuar('MERCUSUAR BAKAUHENI'), ...safeNear(place('siger'), 34, 24, 9), { collide: [[0, 0, 3.4]], clear: 10 });
+    this.add(L.menaraSiger(), ...at('siger', 0, -16), { collide: circles([[-12, -5], [-12, 5], [-4, -5], [-4, 5], [4, -5], [4, 5], [12, -5], [12, 5]], 6), clear: 28 });
+    this.add(L.halamanParkir(), ...at('siger', -1, 4.5), { clear: 14 });
+    this.gateOnRoad('MENARA SIGER · SELAMAT DATANG', { x: place('siger').x + 42, z: place('siger').z + 20 }, 0);
+    this.add(L.mercusuar('MERCUSUAR BAKAUHENI'), ...safeNear(place('siger'), 96, 70, 9), { collide: [[0, 0, 3.4]], clear: 10 });
 
     // Ikon kota utama lainnya
     this.add(L.tuguBambu(), ...safeNear(place('pringsewu'), -18, 16, 10), { collide: [[0, 0, 6.4]], clear: 12 });
@@ -169,10 +171,10 @@ export class World {
     this.add(fence, kx, kz, { clear: 22 });
     this.spots.kandang = { x: kx, z: kz };
 
-    // Gerbang lebar tiap daerah utama (muat jalan lintas 10,8 m)
+    // Gerbang lebar tiap daerah utama, melintang tepat di atas jalan masuk (muat jalan lintas 10,8 m)
     for (const p of PLACES) {
       if (p.id === 'siger') continue;
-      this.add(L.gapura(p.name.toUpperCase()), p.x - 4, p.z + p.pad * 0.8, { collide: [[-7.8, 0, 1.1], [7.8, 0, 1.1]], clear: 11 });
+      this.gateOnRoad(p.name.toUpperCase(), p, p.pad * 0.85);
     }
 
     for (const s of planSigns(this.terrain)) {
@@ -196,6 +198,88 @@ export class World {
     lava.scale.y = 0.4;
     lava.position.set(v.x, this.y(v.x, v.z) + 1.5, v.z);
     this.scene.add(lava);
+  }
+
+  // Pasang gapura melintang di atas jalan, sekitar sejauh `want` dari titik pusat. Tiangnya
+  // tidak boleh jatuh di badan jalan lain atau menabrak bangunan yang sudah ada.
+  gateOnRoad(text, center, want) {
+    const spots = [];
+    this.terrain.roads.forEach((road, ri) => {
+      for (let i = 1; i < road.length - 1; i++) {
+        const p = road[i], off = Math.abs(Math.hypot(p.x - center.x, p.z - center.z) - want);
+        // Jalan lebar dan sisi selatan daerah diutamakan.
+        if (off < 40) spots.push({ p, i, road, score: off - this.terrain.roadHalf(ri) * 4 - (p.z > center.z ? 6 : 0) });
+      }
+    });
+    spots.sort((a, b) => a.score - b.score);
+    for (const { p, i, road } of spots) {
+      const a = road[i - 1], b = road[i + 1];
+      const rot = Math.atan2(b.x - a.x, b.z - a.z);
+      const posts = [-7.8, 7.8].map((d) => ({ x: p.x + Math.cos(rot) * d, z: p.z - Math.sin(rot) * d }));
+      if (posts.some((q) => this.terrain.onRoad(q.x, q.z, 5.2) || this.y(q.x, q.z) < 1.2
+        || this.blockers.some((k) => Math.hypot(q.x - k.x, q.z - k.z) < k.r + 1.5))) continue;
+      this.add(L.gapura(text), p.x, p.z, { rot, collide: [[-7.8, 0, 1.1], [7.8, 0, 1.1]], clear: 11 });
+      return true;
+    }
+    return false;
+  }
+
+  // Pelabuhan, bandara, dan papan nama kecamatan di sepanjang jalan.
+  buildGateways() {
+    // Cari tempat di sekitar titik yang seluruh tapaknya (radius) bebas dari jalan dan bangunan lain.
+    const clearSpot = (base, radius) => {
+      for (let k = 0; k < 400; k++) {
+        const a = k * 2.39996, r = radius + 4 + Math.sqrt(k) * 3.2;
+        const x = base.x + Math.cos(a) * r, z = base.z + Math.sin(a) * r;
+        const ring = [[0, 0], ...Array.from({ length: 8 }, (_, n) => [Math.cos(n * 0.785) * radius, Math.sin(n * 0.785) * radius])];
+        if (ring.every(([dx, dz]) => this.y(x + dx, z + dz) > 1.3 && !this.terrain.onRoad(x + dx, z + dz, 5.6))
+          && !this.blockers.some((b) => Math.hypot(x - b.x, z - b.z) < b.r + radius * 0.8)) return { x, z };
+      }
+      return null;
+    };
+    const facing = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
+
+    const port = gate('pelabuhan');
+    const hall = clearSpot(port, 10.5);
+    if (hall) this.add(L.terminalFeri(), hall.x, hall.z, { rot: facing(hall, port), collide: [[-5.4, -1.4, 3.4], [0, -1.4, 3.4], [5.4, -1.4, 3.4]], clear: 12 });
+    this.gateOnRoad('PELABUHAN BAKAUHENI', port, 20);
+    const dock = this.docks.find((d) => d.id === 'bakauheni');
+    if (dock) {
+      // Kapal feri sandar di laut, agak jauh dari dermaga perahu kecil.
+      for (const [along, side] of [[52, 24], [52, -24], [70, 30], [70, -30], [92, 0]]) {
+        const x = dock.x + dock.dx * along + dock.dz * side, z = dock.z + dock.dz * along - dock.dx * side;
+        if ([-18, 0, 18].some((d) => this.y(x + dock.dz * d, z - dock.dx * d) > -2)) continue;
+        this.add(L.kapalFeri(), x, z, { rot: Math.atan2(dock.dz, -dock.dx), y: 0, clear: 18 });
+        break;
+      }
+    }
+
+    // Kawasan pelabuhan dibuka: tidak ada pohon atau rumah antara terminal dan dermaga.
+    if (dock) for (const t of [0, 0.35, 0.7, 1]) this.blockers.push({ x: port.x + (dock.x - port.x) * t, z: port.z + (dock.z - port.z) * t, r: 24 });
+
+    const air = gate('bandara');
+    this.add(L.halamanParkir(18, 18), air.x - 9, air.z, { rot: Math.PI / 2 });
+    // Terminal di sebelah barat ujung jalan akses, menghadap ke timur.
+    this.add(L.bandara(), air.x - 22, air.z, { rot: Math.PI / 2, collide: [[-7, 0, 4.4], [0, 0, 4.4], [7, 0, 4.4], [1, 14.5, 1.6]], clear: 34 });
+
+    this.localities = [];
+    for (const l of LOCALITIES) {
+      const ri = ROAD_SPECS.findIndex((r) => r.id === l.road);
+      const road = this.terrain.roads[ri];
+      let at = 1;
+      for (let i = 1; i < road.length - 1; i++) if (Math.hypot(road[i].x - l.x, road[i].z - l.z) < Math.hypot(road[at].x - l.x, road[at].z - l.z)) at = i;
+      this.localities.push({ name: l.name, x: road[at].x, z: road[at].z });
+      // Geser sepanjang jalan sampai ada tepi kiri yang kosong.
+      for (const step of [0, 4, -4, 8, -8, 12, -12]) {
+        const i = Math.min(road.length - 2, Math.max(1, at + step));
+        const a = road[i - 1], b = road[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const off = this.terrain.roadHalf(ri) + 2.6;
+        const x = road[i].x + ((b.z - a.z) / len) * off, z = road[i].z - ((b.x - a.x) / len) * off;
+        if (this.y(x, z) < 1.2 || this.terrain.onRoad(x, z, 5.1) || this.blockers.some((k) => Math.hypot(x - k.x, z - k.z) < k.r + 1)) continue;
+        this.add(L.localitySign(l.name), x, z, { rot: Math.atan2(a.x - b.x, a.z - b.z), collide: [[-0.9, 0, 0.12], [0.9, 0, 0.12]], clear: 3 });
+        break;
+      }
+    }
   }
 
   // Warung cerita (tempat jajan) di tiap daerah. Rumah-rumah lain diatur settlement.js.

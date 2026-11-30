@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MAINLAND, ISLANDS, LAKES, MOUNTAINS, PLACES, VILLAGES, ROADS, ROAD_SPECS, WORLD_HALF } from './geo.js';
+import { MAINLAND, ISLANDS, LAKES, MOUNTAINS, PLACES, VILLAGES, GATES, ROADS, ROAD_SPECS, WORLD_HALF } from './geo.js';
 import { fbm, smooth, clamp, lerp } from '../core/math.js';
 
 export const CELL = 8;
@@ -80,7 +80,7 @@ export class Terrain {
 
     // Ratakan area kota utama dan desa cabang.
     this.padHeight = {};
-    for (const p of [...PLACES, ...VILLAGES]) {
+    for (const p of [...PLACES, ...VILLAGES, ...GATES.filter((g) => g.flat)]) {
       const target = clamp(this.height(p.x, p.z), 2.2, 22);
       this.padHeight[p.id] = target;
       const outer = p.pad + (p.zone ? 18 : 30);
