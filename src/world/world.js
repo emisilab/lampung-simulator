@@ -1,0 +1,280 @@
+import * as THREE from 'three';
+import { Terrain } from './terrain.js';
+import { Scenery } from './scenery.js';
+import { planZones } from './zones.js';
+import { planSettlement } from './settlement.js';
+import { buildRoads } from './roadmesh.js';
+import { PLACES, DOCKS, place, ISLANDS, WORLD_HALF } from './geo.js';
+import { bake, boat, box, cyl, ball, group } from './models.js';
+import * as L from './landmarks.js';
+import { Potholes } from './potholes.js';
+import { rng } from '../core/math.js';
+
+const SEA_STEP = 14;
+
+export class World {
+  constructor(scene) {
+    this.scene = scene;
+    this.terrain = new Terrain();
+    this.colliders = [];
+    this.structures = [];
+    this.blockers = [];
+    this.shops = [];
+    this.docks = [];
+    this.spots = {}; // titik berdiri NPC & objek misi
+    this.zones = planZones(this.terrain.roads);
+    this.buildSea();
+    this.buildLandmarks();
+    this.buildDocks();
+    this.buildTowns();
+    this.settlement = planSettlement(this.terrain, this.zones, this.blockers);
+    this.dynamic = new Map(); // benda padat dari petak yang sedang dimuat
+    this.potholes = new Potholes(this, scene, this.zones);
+    this.structures.push(...this.potholes.props);
+    const roads = buildRoads(this.terrain, this.potholes.levels, this.zones);
+    scene.add(...roads.meshes);
+    this.roadMeshes = roads.meshes;
+    this.roadMaterials = roads.materials;
+    this.buildHash();
+    this.scenery = new Scenery(this, scene, this.zones, this.settlement, this.blockers);
+  }
+
+  // Suasana di titik tertentu: nama zona atau null (alam liar).
+  zoneAt(x, z) {
+    return this.scenery.zoneAt(x, z);
+  }
+
+  addSolids(key, list) {
+    this.dynamic.set(key, list);
+    for (const c of list) this.hashPut(c);
+  }
+
+  removeSolids(key) {
+    for (const c of this.dynamic.get(key) || []) {
+      const cell = this.hash.get(`${Math.floor(c.x / 12)},${Math.floor(c.z / 12)}`);
+      const i = cell ? cell.indexOf(c) : -1;
+      if (i >= 0) cell.splice(i, 1);
+    }
+    this.dynamic.delete(key);
+  }
+
+  hashPut(c) {
+    const key = `${Math.floor(c.x / 12)},${Math.floor(c.z / 12)}`;
+    if (!this.hash.has(key)) this.hash.set(key, []);
+    this.hash.get(key).push(c);
+  }
+
+  y(x, z) {
+    return this.terrain.height(x, z);
+  }
+
+  // Letakkan struktur di dunia. collide: daftar lingkaran lokal [dx, dz, r].
+  add(obj, x, z, { rot = 0, collide = [], clear = 0, y = null, baked = true } = {}) {
+    obj.position.set(x, y ?? this.y(x, z), z);
+    obj.rotation.y = rot;
+    const out = baked ? this.bakeKeepSprites(obj) : obj;
+    this.scene.add(out);
+    this.structures.push(out);
+    const c = Math.cos(rot), s = Math.sin(rot);
+    for (const [dx, dz, r] of collide) this.colliders.push({ x: x + dx * c + dz * s, z: z - dx * s + dz * c, r });
+    if (clear) this.blockers.push({ x, z, r: clear });
+    return out;
+  }
+
+  bakeKeepSprites(obj) {
+    const sprites = [];
+    obj.traverse((o) => o.isSprite && sprites.push(o));
+    const holders = sprites.map((s) => [s, s.parent]);
+    holders.forEach(([s, p]) => p.remove(s));
+    const out = bake(obj);
+    holders.forEach(([s]) => out.add(s));
+    return out;
+  }
+
+  buildSea() {
+    const geo = new THREE.PlaneGeometry(SEA_STEP * 140, SEA_STEP * 140, 140, 140);
+    geo.rotateX(-Math.PI / 2);
+    this.seaTime = { value: 0 };
+    const material = new THREE.MeshPhongMaterial({ color: 0x1597b8, specular: 0x88ccdd, shininess: 60, flatShading: true, transparent: true, opacity: 0.84 });
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.seaTime;
+      shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        transformed.y += sin((position.x + modelMatrix[3].x) * 0.09 + uTime * 1.3) * 0.18 + cos((position.z + modelMatrix[3].z) * 0.12 + uTime * 1.05) * 0.16;`,
+      );
+    };
+    this.sea = new THREE.Mesh(geo, material);
+    this.sea.position.y = -0.1;
+    this.scene.add(this.sea);
+  }
+
+  buildLandmarks() {
+    const at = (id, dx, dz) => [place(id).x + dx, place(id).z + dz];
+    const circles = (list, r) => list.map(([x, z]) => [x, z, r]);
+
+    this.add(L.tuguGajah(), ...at('balam', 26, 20), { collide: [[0, 0, 8.6]], clear: 14 });
+    this.add(L.nuwoSesat(), ...at('balam', -12, -22), { collide: circles([[-4.5, 0], [0, 0], [4.5, 0]], 3.4), clear: 13 });
+    this.add(L.menaraSiger(), ...at('siger', 0, -16), { collide: circles([[-8, 0], [0, 0], [8, 0]], 6.5), clear: 24 });
+    this.add(L.gapura('BAKAUHENI · TITIK NOL SUMATRA'), ...at('siger', -22, 8), { rot: Math.PI / 2, collide: [[-6.5, 0, 0.9], [6.5, 0, 0.9]] });
+
+    // Tapak Way Kambas: kandang gajah
+    const [kx, kz] = at('kambas', 20, -18);
+    const fence = new THREE.Group();
+    for (let i = -14; i <= 14; i += 2.8)
+      for (const [x, z] of [[i, -14], [-14, i], [14, i]]) {
+        fence.add(cyl(0.2, 0.22, 2, 0x6e4a2c, x, 1, z));
+      }
+    for (const [w, d, x, z] of [[28, 0.2, 0, -14], [0.2, 28, -14, 0], [0.2, 28, 14, 0]])
+      fence.add(box(w, 0.18, d, 0x8a5a34, x, 1.2, z), box(w, 0.18, d, 0x8a5a34, x, 1.8, z));
+    this.add(fence, kx, kz, { clear: 22 });
+    this.spots.kandang = { x: kx, z: kz };
+
+    // Gerbang tiap daerah
+    for (const p of PLACES) {
+      if (p.id === 'siger') continue;
+      this.add(L.gapura(p.name.toUpperCase()), p.x - 4, p.z + p.pad * 0.8, { collide: [[-6.5, 0, 0.9], [6.5, 0, 0.9]], clear: 9 });
+    }
+
+    // Asap Anak Krakatau
+    const v = ISLANDS[0];
+    this.smoke = [];
+    const smokeMat = new THREE.MeshLambertMaterial({ color: 0xb9b4b0, transparent: true, opacity: 0.55, flatShading: true });
+    const sg = new THREE.IcosahedronGeometry(1, 1);
+    for (let i = 0; i < 16; i++) {
+      const puff = new THREE.Mesh(sg, smokeMat);
+      puff.userData = { base: new THREE.Vector3(v.x, this.y(v.x, v.z) + 6, v.z), t: i / 16 };
+      this.scene.add(puff);
+      this.smoke.push(puff);
+    }
+    const lava = ball(4, 0xff6a1f);
+    lava.material = new THREE.MeshBasicMaterial({ color: 0xff6a1f });
+    lava.scale.y = 0.4;
+    lava.position.set(v.x, this.y(v.x, v.z) + 1.5, v.z);
+    this.scene.add(lava);
+  }
+
+  // Warung cerita (tempat jajan) di tiap daerah. Rumah-rumah lain diatur settlement.js.
+  buildTowns() {
+    const names = {
+      balam: 'Warung Bu Ratna', pringsewu: 'Warung Bi Sari', metro: 'Toko Serba Ada', liwa: 'Kedai Kopi Atu',
+      krui: 'Lapak Bang Ombak', kalianda: 'Warung Wak Haji', menggala: 'Warung Tepi Way', kotaagung: 'Warung Teluk',
+    };
+    for (const p of PLACES) {
+      if (!names[p.id]) continue;
+      for (let i = 0; i < 90; i++) {
+        const a = i * 2.4, d = 22 + i * 0.5;
+        const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
+        if (this.terrain.onRoad(x, z, 11) || this.y(x, z) < 1.4 || this.blockers.some((b) => Math.hypot(x - b.x, z - b.z) < b.r + 5)) continue;
+        const rot = Math.atan2(p.x - x, p.z - z);
+        this.add(L.shop(names[p.id]), x, z, { rot, collide: [[-1.4, -0.3, 2], [1.4, -0.3, 2]], clear: 7 });
+        this.shops.push({ x: x + Math.sin(rot) * 4.4, z: z + Math.cos(rot) * 4.4, name: names[p.id], place: p.id });
+        break;
+      }
+    }
+  }
+
+  buildDocks() {
+    for (const d of DOCKS) {
+      // Cari arah laut terdekat dari titik dermaga, lalu tambatkan ke garis pantai.
+      let best = null;
+      for (let r = 0; r <= 300 && !best; r += 4)
+        for (let a = 0; a < 32 && !best; a++) {
+          const x = d.x + Math.cos((a / 32) * Math.PI * 2) * r, z = d.z + Math.sin((a / 32) * Math.PI * 2) * r;
+          const h = this.y(x, z);
+          if (h > 0.6 && h < 3.5) {
+            for (let b = 0; b < 32; b++) {
+              const dx = Math.cos((b / 32) * Math.PI * 2), dz = Math.sin((b / 32) * Math.PI * 2);
+              if (this.y(x + dx * 24, z + dz * 24) < -2 && this.y(x + dx * 34, z + dz * 34) < -2.5) {
+                best = { x, z, dx, dz };
+                break;
+              }
+            }
+          }
+        }
+      if (!best) continue;
+      const rot = Math.atan2(best.dx, best.dz);
+      this.add(L.pier(24), best.x, best.z, { rot, y: 0, clear: 9 });
+      const bx = best.x + best.dx * 24 + best.dz * 5, bz = best.z + best.dz * 24 - best.dx * 5;
+      const moored = boat([0x1f7a8c, 0xd9412f, 0xf4a020][this.docks.length % 3]);
+      moored.position.set(bx, 0, bz);
+      moored.rotation.y = rot;
+      this.scene.add(moored);
+      const sign = L.label(d.name, { size: 0.7, bg: '#12495c' });
+      sign.position.set(best.x, this.y(best.x, best.z) + 4.5, best.z);
+      this.scene.add(sign);
+      this.docks.push({ id: d.id, name: d.name, x: best.x, z: best.z, dx: best.dx, dz: best.dz, rot, boat: moored });
+      this.blockers.push({ x: best.x, z: best.z, r: 12 });
+    }
+  }
+
+  // Tinggi permukaan yang bisa diinjak (termasuk papan dermaga).
+  ground(x, z) {
+    const h = this.y(x, z);
+    for (const d of this.docks) {
+      const rx = x - d.x, rz = z - d.z;
+      const along = rx * d.dx + rz * d.dz, side = Math.abs(rx * d.dz - rz * d.dx);
+      if (along > -1 && along < 25 && side < 2.1) return Math.max(h, 1.2);
+    }
+    return h;
+  }
+
+  buildHash() {
+    this.hash = new Map();
+    for (const c of this.colliders) this.hashPut(c);
+    for (const list of this.dynamic?.values() || []) for (const c of list) this.hashPut(c);
+  }
+
+  // Dorong posisi keluar dari semua benda padat. Mengembalikan true bila menabrak.
+  resolve(pos, radius) {
+    let hit = false;
+    const i = Math.floor(pos.x / 12), j = Math.floor(pos.z / 12);
+    for (let a = i - 1; a <= i + 1; a++)
+      for (let b = j - 1; b <= j + 1; b++)
+        for (const c of this.hash.get(`${a},${b}`) || []) {
+          const dx = pos.x - c.x, dz = pos.z - c.z, d = Math.hypot(dx, dz), min = c.r + radius;
+          if (d < min && d > 1e-4) {
+            pos.x = c.x + (dx / d) * min;
+            pos.z = c.z + (dz / d) * min;
+            hit = true;
+          }
+        }
+    return hit;
+  }
+
+  setWetness(v) {
+    for (const m of this.roadMaterials) m.color.setScalar(1 - v * 0.28);
+    this.scenery.groundMaterial.color.setScalar(1 - v * 0.14);
+    this.potholes.setWetness(v);
+  }
+
+  // Sembunyikan yang sudah tertutup kabut.
+  cull(focus, far, budget) {
+    this.scenery.update(focus, far, budget);
+    for (const m of this.roadMeshes) {
+      const s = m.geometry.boundingSphere;
+      m.visible = Math.hypot(s.center.x - focus.x, s.center.z - focus.z) - s.radius < far;
+    }
+    this.sea.position.x = Math.round(focus.x / SEA_STEP) * SEA_STEP;
+    this.sea.position.z = Math.round(focus.z / SEA_STEP) * SEA_STEP;
+    this.potholes.cull(focus, far);
+    for (const o of this.structures)
+      o.visible = Math.hypot(o.position.x - focus.x, o.position.z - focus.z) < far * 0.8;
+  }
+
+  update(dt, time) {
+    this.seaTime.value = time;
+    for (const p of this.smoke) {
+      const u = p.userData;
+      u.t = (u.t + dt * 0.055) % 1;
+      p.position.set(u.base.x + u.t * u.t * 34, u.base.y + u.t * 46, u.base.z + Math.sin(u.t * 9) * 3);
+      p.scale.setScalar(2 + u.t * 8);
+    }
+    for (const d of this.docks) {
+      d.boat.position.y = Math.sin(time * 1.4 + d.x) * 0.12;
+      d.boat.rotation.z = Math.sin(time + d.z) * 0.03;
+    }
+  }
+}
+
+export const makeGroup = group;

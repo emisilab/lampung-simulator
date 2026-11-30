@@ -1,0 +1,22 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Tes
+        run: node --test --test-skip-pattern="rekaman suara" tools/*.test.js
+      - name: Kelengkapan rekaman suara (tidak memblokir)
+        run: node --test --test-name-pattern="rekaman suara" tools/*.test.js || echo "::warning::Ada dialog yang belum punya rekaman suara"
+      - run: npm run build

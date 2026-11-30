@@ -1,0 +1,362 @@
+import * as THREE from 'three';
+import './style.css';
+import { World } from './world/world.js';
+import { Sky } from './world/sky.js';
+import { Weather } from './world/weather.js';
+import { place } from './world/geo.js';
+import { Input } from './core/input.js';
+import { Audio } from './core/audio.js';
+import { Voice } from './core/voice.js';
+import { Player, CameraRig } from './actors/player.js';
+import { Life } from './actors/life.js';
+import { Game, rupiah } from './game/game.js';
+import { QUESTS, PANTUN } from './game/content.js';
+import { freshState, load, save } from './game/state.js';
+import { UI, h } from './ui/ui.js';
+import { GameMap } from './ui/map.js';
+
+const $ = (s) => document.querySelector(s);
+const canvas = $('#view');
+
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (err) {
+  $('#loading').textContent = 'Kartu grafis tidak bisa memulai WebGL. Coba tutup aplikasi lain lalu buka lagi.';
+  throw err;
+}
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1800);
+const audio = new Audio();
+const voice = new Voice(audio);
+const ui = new UI(audio, voice);
+const input = new Input(canvas);
+
+let world, sky, weather, baseFog = 600, player, rig, life, game, map, state;
+let mode = 'title';
+let paused = false;
+let elapsed = 0;
+let saveTimer = 0;
+let miniTimer = 0;
+
+const QUALITY = {
+  hemat: { ratio: 1, shadows: false, fog: 340, detail: 150 },
+  sedang: { ratio: 1.2, shadows: true, fog: 460, detail: 220 },
+  tinggi: { ratio: 1.5, shadows: true, fog: 600, detail: 300 },
+};
+
+function resize() {
+  const q = QUALITY[state?.settings.quality || 'tinggi'];
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, q.ratio));
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+}
+
+function applySettings() {
+  const s = state.settings, q = QUALITY[s.quality];
+  audio.setMusic(s.music);
+  audio.setSfx(s.sfx);
+  voice.setEnabled(s.voice);
+  ui.autoNext = s.autoNext;
+  player.roadMode = s.road;
+  sky.sun.castShadow = q.shadows;
+  world.scenery.shadows = q.shadows;
+  world.scenery.detailRange = q.detail;
+  baseFog = q.fog;
+  scene.fog.far = q.fog;
+  weather.mode = s.weather;
+  resize();
+}
+
+function persist() {
+  if (!game || mode !== 'play') return;
+  // Posisi disimpan hanya saat di darat, supaya tidak pernah muncul di tengah laut.
+  if (player.mode !== 'boat' && world.ground(player.pos.x, player.pos.z) > 0.2) state.pos = [player.pos.x, player.pos.z, player.heading];
+  save(state);
+}
+
+function snapshot() {
+  renderer.render(scene, camera);
+  return canvas.toDataURL('image/jpeg', 0.82);
+}
+
+function build() {
+  world = new World(scene);
+  sky = new Sky(scene);
+  weather = new Weather(scene, world, sky);
+  map = new GameMap(world);
+  player = new Player(world, scene);
+  rig = new CameraRig(camera, world);
+  life = new Life(world, scene);
+}
+
+function startPlay(fresh) {
+  state = fresh ? { ...freshState(), settings: state.settings } : state;
+  game = new Game({ world, scene, player, rig, life, ui, audio, voice, map, state, persist, snapshot });
+  // Pemain baru langsung menghadap Tamong.
+  const sx = place('balam').x - 5, sz = place('balam').z + 1;
+  const [x, z, heading] = state.pos || [sx, sz, Math.atan2(game.tamong.x - sx, game.tamong.z - sz)];
+  player.teleport(x, z, heading);
+  rig.yaw = heading;
+  rig.pitch = 0.3;
+  rig.snap = true;
+  mode = 'play';
+  audio.unlock();
+  applySettings();
+  ui.show('#title', false);
+  ui.show('#hud', true);
+  persist();
+  if (state.stage === 'intro') {
+    ui.banner('Bandar Lampung', 'Tamong menunggu di depan Nuwo Sesat');
+    ui.toast('Jalan: WASD · Lari: Shift · Ngobrol: E · Motor: F · Bantuan: H', 'good');
+  }
+}
+
+// ---------- Menu ----------
+function helpBody() {
+  const rows = [
+    ['W A S D / panah', 'Jalan, gas, rem, belok'], ['Shift', 'Lari / tambah gas'], ['Spasi', 'Lompat / rem tangan'],
+    ['E', 'Ngobrol, jajan, naik perahu'], ['F', 'Naik/turun motor, panggil motor, turun perahu'], ['Geser trackpad / mouse', 'Putar kamera (klik tahan lalu geser)'],
+    ['Q dan R', 'Putar kamera lewat keyboard'], ['Scroll dua jari', 'Perbesar dan perkecil'], ['M', 'Peta dan lompat cepat'],
+    ['J', 'Buku petualangan'], ['P', 'Foto'], ['B', 'Panggil tukang tambal ban atau antar bensin'], ['K', 'Klakson (minta tolong saat dikejar)'], ['T', 'Majukan waktu 3 jam'], ['Esc', 'Jeda dan pengaturan'],
+  ];
+  return h('div', { class: 'keys' }, rows.map(([k, d]) => h('div', {}, h('kbd', {}, k), h('span', {}, d))));
+}
+
+const modal = (node, closeKeys = []) => ui.open(node, { onKey: (c) => (c === 'Escape' || closeKeys.includes(c)) && ui.close() });
+
+const openHelp = () => modal(ui.panel('Cara Main', helpBody()), ['KeyH']);
+
+function openMap() {
+  modal(ui.panel('Peta Lampung', map.full({
+    player, visited: new Set(state.visited), questMarks: game.questMarks(), target: game.target(),
+    onTravel: (p) => game.travel(p),
+  }), { wide: true }), ['KeyM']);
+}
+
+function openJournal() {
+  const quests = QUESTS.map((q) => {
+    const done = state.done.includes(q.id), active = state.active === q.id;
+    return h('li', { class: done ? 'done' : active ? 'active' : '' },
+      h('b', {}, q.title), h('span', {}, `${place(q.place).name} · ${q.npc.name}`),
+      h('p', {}, done ? q.fact : q.goal),
+      !done && state.stage !== 'intro' && h('button', {
+        onclick: () => {
+          if (state.active !== q.id) { game.clearRun(); state.active = null; }
+          const n = game.npcs.find((k) => k.quest.id === q.id);
+          const at = game.spot(n.x + 2.5, n.z + 2.5);
+          if (state.visited.includes(q.place)) {
+            player.teleport(at.x, at.z, Math.atan2(n.x - at.x, n.z - at.z));
+            rig.yaw = player.heading;
+            rig.snap = true;
+            ui.close();
+          } else ui.toast('Datangi dulu daerahnya sekali, baru bisa lompat cepat.');
+        },
+      }, 'Lompat ke pemberi misi'));
+  });
+  modal(ui.panel('Buku Petualangan', h('div', {},
+    h('p', { class: 'summary' }, `Bekal ${state.done.length}/${QUESTS.length} · Pantun ${state.pantun.length}/${PANTUN.length} · Daerah ${state.visited.length}/12 · ${rupiah(state.money)}`),
+    h('ul', { class: 'quests' }, quests),
+    state.pantun.length > 0 && h('div', {}, h('h3', {}, 'Koleksi pantun'), h('div', { class: 'pantun' }, state.pantun.map((i) => h('p', {}, PANTUN[i]))))), { wide: true }), ['KeyJ']);
+}
+
+function openPause() {
+  const s = state.settings;
+  const toggle = (label, key, values, names) => {
+    const btn = h('button', {
+      onclick: () => {
+        s[key] = values[(values.indexOf(s[key]) + 1) % values.length];
+        btn.textContent = `${label}: ${names[values.indexOf(s[key])]}`;
+        applySettings();
+        persist();
+      },
+    }, `${label}: ${names[values.indexOf(s[key])]}`);
+    return btn;
+  };
+  paused = true;
+  ui.open(ui.panel('Jeda', h('div', { class: 'menu' },
+    h('button', { class: 'big', onclick: () => ui.close() }, 'Lanjut main'),
+    toggle('Musik', 'music', [true, false], ['hidup', 'mati']),
+    toggle('Efek suara', 'sfx', [true, false], ['hidup', 'mati']),
+    toggle('Suara karakter', 'voice', [true, false], ['hidup', 'mati']),
+    toggle('Dialog lanjut otomatis', 'autoNext', [true, false], ['ya', 'tidak']),
+    toggle('Grafis', 'quality', ['tinggi', 'sedang', 'hemat'], ['tinggi', 'sedang', 'hemat baterai']),
+    toggle('Begal malam', 'begal', [true, false], ['ada (tanpa kekerasan)', 'dimatikan']),
+    toggle('Efek jalan rusak', 'road', ['asli', 'santai'], ['asli (ban bisa bocor)', 'santai (ban aman)']),
+    toggle('Cuaca', 'weather', ['otomatis', 'cerah', 'hujan'], ['berubah-ubah', 'cerah terus', 'hujan terus']),
+    toggle('Waktu berjalan', 'clock', [true, false], ['ya', 'tidak']),
+    h('button', { onclick: openHelp }, 'Cara main'),
+    h('button', {
+      onclick: () => {
+        const at = game.spot(player.pos.x, player.pos.z);
+        if (world.y(at.x, at.z) > 1) player.teleport(at.x, at.z);
+        else game.travel(place('balam'));
+        rig.snap = true;
+        ui.close();
+      },
+    }, 'Lepaskan saya (kalau nyangkut)'),
+    h('button', { onclick: () => { persist(); location.reload(); } }, 'Simpan dan ke menu utama'))),
+  { onKey: (c) => c === 'Escape' && ui.close(), onClose: () => (paused = false) });
+}
+
+function titleScreen() {
+  const saved = load();
+  state = saved || freshState();
+  const actions = $('#title-actions');
+  const buttons = [];
+  if (saved) buttons.push(h('button', { class: 'big', onclick: () => startPlay(false) }, `Lanjutkan (bekal ${saved.done.length}/${QUESTS.length})`));
+  const startNew = h('button', {
+    class: saved ? '' : 'big',
+    onclick: () => {
+      if (saved && !startNew.dataset.sure) {
+        startNew.dataset.sure = '1';
+        startNew.textContent = 'Klik lagi untuk menghapus simpanan lama';
+        return;
+      }
+      startPlay(true);
+    },
+  }, saved ? 'Main dari awal' : 'Mulai petualangan');
+  buttons.push(startNew, h('button', { onclick: () => { audio.unlock(); openHelp(); } }, 'Cara main'));
+  actions.replaceChildren(...buttons);
+  ui.show('#loading', false);
+  ui.show('#title', true);
+}
+
+// ---------- Loop ----------
+function hud(target) {
+  ui.set('#money', rupiah(state.money));
+  const hh = Math.floor(state.hour), mm = Math.floor((state.hour % 1) * 6) * 10;
+  ui.set('#clock', `${String(hh).padStart(2, '0')}.${String(mm).padStart(2, '0')} · ${weather.label}`);
+  ui.set('#where', game.currentPlace?.name || (player.mode === 'boat' ? 'Di perairan' : 'Perjalanan'));
+  ui.set('#bekal', `Bekal ${state.done.length}/${QUESTS.length}`);
+  let text = target?.text || 'Jalan-jalan bebas. Cari pantun!';
+  if (target) {
+    const d = Math.hypot(target.x - player.pos.x, target.z - player.pos.z);
+    if (d > 20) text += ` · ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d / 10) * 10 + ' m'}`;
+  }
+  ui.set('#objective', text);
+  ui.show('#speed', player.mode !== 'foot');
+  const fuel = state.fuel <= 0 ? ' · BENSIN HABIS, tekan B' : ` · bensin ${Math.ceil(state.fuel)}%`;
+  ui.set('#speed', `${Math.round(Math.abs(player.speed) * 2.6)} km/j${player.mode === 'motor' ? (player.tire <= 0 ? ' · BAN BOCOR, tekan B' : ` · ban ${Math.ceil(player.tire)}%`) + fuel : ''}${player.boost > 0 ? ' · efek kopi' : ''}`);
+  const chase = game.street.chase;
+  ui.show('#danger', !!chase);
+  if (chase) ui.set('#danger', `Pengejar ${Math.round(chase.gap)} m di belakang · menuju kampung atau pos ronda · K klakson`);
+}
+
+function step(dt) {
+  elapsed += dt;
+  if (mode !== 'play') {
+    // Kamera sinematik di layar judul: mengitari Menara Siger.
+    const s = place('siger');
+    const a = elapsed * 0.07 + 0.5;
+    camera.position.set(s.x + Math.sin(a) * 62, world.y(s.x, s.z) + 24, s.z - 16 + Math.cos(a) * 62);
+    camera.lookAt(s.x, world.y(s.x, s.z) + 13, s.z - 16);
+    sky.update(17.1, new THREE.Vector3(s.x, 0, s.z), dt);
+    world.cull(s, scene.fog.far, 1);
+    world.update(dt, elapsed);
+    audio.tickMusic(false);
+    return;
+  }
+
+  for (const code of input.pressed) {
+    if (ui.busy) ui.key(code);
+    else if (code === 'Escape') openPause();
+    else if (code === 'KeyM') openMap();
+    else if (code === 'KeyJ' || code === 'Tab') openJournal();
+    else if (code === 'KeyH') openHelp();
+    else if (code === 'KeyP') game.takePhoto();
+    else if (code === 'KeyB') game.callPatcher();
+    else if (code === 'KeyK') game.street.honk();
+    else if (code === 'KeyT') { state.hour = (state.hour + 3) % 24; ui.toast('Waktu dimajukan 3 jam.'); }
+    else if (code === 'KeyE' || code === 'KeyF') {
+      const action = game.actions().find((a) => 'Key' + a[0] === code);
+      if (action) action[2]();
+    }
+  }
+
+  if (!paused) {
+    const frozen = ui.busy;
+    if (frozen) input.dragX = input.dragY = input.wheel = 0;
+    const controls = frozen ? { axis: () => ({ x: 0, y: 0 }), down: () => false, hit: () => false } : input;
+    const wasGrounded = player.grounded;
+    player.update(dt, controls, rig.yaw, elapsed);
+    if (wasGrounded && !player.grounded && controls.hit('Space')) audio.play('jump');
+    if (player.bumped) { audio.play('thud'); player.bumped = false; }
+    if (!frozen) {
+      state.playSeconds += dt;
+      game.clockHold = Math.max(0, (game.clockHold || 0) - dt);
+      if (state.settings.clock && !game.clockHold) state.hour = (state.hour + dt / 40) % 24;
+    }
+    life.update(dt, player, elapsed, (q) => ui.toast(q), (big) => audio.play(big ? 'telolet' : 'horn'));
+    const target = game.update(dt, elapsed);
+    rig.update(dt, ui.busy ? { dragX: 0, dragY: 0, wheel: 0, down: () => false, axis: () => ({ x: 0, y: 0 }), lastDrag: input.lastDrag } : input, player, performance.now() / 1000);
+    sky.update(state.hour, player.pos, dt);
+    weather.update(dt, { camera, player, hour: state.hour, scene, baseFog, onThunder: () => audio.play('thunder'), running: !ui.busy });
+    player.wet = weather.wet;
+    audio.rain(weather.rain);
+    world.cull(player.pos, scene.fog.far, 1);
+    world.update(dt, elapsed);
+    hud(target);
+    miniTimer -= dt;
+    if (miniTimer <= 0) { miniTimer = 0.05; map.drawMini(player, rig.yaw, target); }
+    const action = ui.busy ? null : game.actions();
+    const main = action?.find((a) => a[0] === 'E') || action?.find((a) => !a[1].startsWith('Panggil'));
+    ui.prompt(main?.[0], main?.[1]);
+    const nearSea = player.mode === 'boat' || world.y(player.pos.x, player.pos.z) < 1.6;
+    audio.ambience(player.mode, player.speed, nearSea, sky.night);
+    saveTimer += dt;
+    if (saveTimer > 8) { saveTimer = 0; persist(); }
+  } else {
+    audio.ambience('foot', 0, false, 0);
+    audio.rain(0);
+  }
+  audio.tickMusic(game.festival);
+}
+
+let last = performance.now();
+let frames = 0, fpsAt = last, fps = 60;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  frames++;
+  if (now - fpsAt > 1000) { fps = (frames * 1000) / (now - fpsAt); frames = 0; fpsAt = now; }
+  step(dt);
+  input.endFrame();
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', resize);
+window.addEventListener('beforeunload', persist);
+document.addEventListener('visibilitychange', () => document.hidden && persist());
+window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
+window.addEventListener('keydown', (e) => {
+  if (mode === 'title' && e.code === 'Escape') ui.close();
+});
+
+// Beri browser kesempatan menampilkan layar loading sebelum dunia dibangun.
+setTimeout(() => {
+  try {
+    build();
+    titleScreen();
+    // Sekitar layar judul dimuat sekaligus.
+    world.cull(place('siger'), 600, Infinity);
+    resize();
+    requestAnimationFrame(frame);
+    if (import.meta.env.DEV) {
+      window.__debug = {
+        get game() { return game; }, get state() { return state; }, get fps() { return fps; },
+        world, player, rig, renderer, scene, ui, life, weather,
+        // Jalankan simulasi manual (berguna saat tab tidak terlihat).
+        tick(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) { step(dt); input.endFrame(); } renderer.render(scene, camera); },
+      };
+    }
+  } catch (err) {
+    console.error(err);
+    $('#loading').textContent = `Gagal memuat dunia: ${err.message}`;
+  }
+}, 60);

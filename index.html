@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lampung Simulator</title>
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <div id="loading">Menggelar peta Lampung...</div>
+
+  <div id="title" hidden>
+    <div class="card">
+      <p class="tabik">Tabik pun!</p>
+      <h1>Lampung<br />Simulator</h1>
+      <p class="sub">Keliling Sang Bumi Ruwa Jurai bersama Si Jalu, motor pusaka keluarga.</p>
+      <div id="title-actions"></div>
+    </div>
+  </div>
+
+  <div id="hud" hidden>
+    <div class="top-left">
+      <div class="chip place" id="where">Bandar Lampung</div>
+      <div class="chips"><span class="chip" id="clock">07.00</span><span class="chip money" id="money">Rp0</span><span class="chip" id="bekal">Bekal 0/9</span></div>
+      <div class="objective" id="objective"></div>
+    </div>
+    <div class="top-right">
+      <canvas id="minimap" width="190" height="190"></canvas>
+      <div class="hint">M peta · J buku · H bantuan · Esc jeda</div>
+    </div>
+    <div id="speed" class="chip" hidden></div>
+    <div id="prompt" hidden></div>
+    <div id="mud"></div>
+    <div id="danger" hidden></div>
+    <div id="banner"></div>
+    <div id="polaroid"></div>
+  </div>
+
+  <div id="toasts"></div>
+  <div id="modal" hidden></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

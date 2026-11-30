@@ -1,0 +1,29 @@
+{
+  "name": "lampung-simulator",
+  "description": "Game petualangan 3D keliling Lampung",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joeinus134131/lampung-simulator.git"
+  },
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test tools/*.test.js",
+    "app": "tauri build",
+    "voices": "node tools/make-voices.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "vite": "^8.4.0"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

@@ -1,0 +1,218 @@
+import * as THREE from 'three';
+import { MAINLAND, ISLANDS, LAKES, MOUNTAINS, PLACES, ROADS, WORLD_HALF } from './geo.js';
+import { fbm, smooth, clamp, lerp } from '../core/math.js';
+
+export const CELL = 8;
+export const CHUNK = 32; // sel per potongan mesh
+const DIRT = 3;
+export const N = Math.floor((WORLD_HALF * 2) / CELL) + 1;
+export const SEA = 0;
+const ROAD_CELL = 40;
+const hashKey = (x, z) => Math.floor(x / ROAD_CELL) * 100000 + Math.floor(z / ROAD_CELL);
+
+function segDist(px, pz, a, b) {
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const t = clamp(((px - a.x) * dx + (pz - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+  return { d: Math.hypot(px - a.x - dx * t, pz - a.z - dz * t), t };
+}
+
+// Positif di daratan utama, negatif di laut.
+export function coastDistance(x, z) {
+  let min = 1e9, inside = false;
+  for (let i = 0, j = MAINLAND.length - 1; i < MAINLAND.length; j = i++) {
+    const a = MAINLAND[i], b = MAINLAND[j];
+    if ((a.z > z) !== (b.z > z) && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) inside = !inside;
+    min = Math.min(min, segDist(x, z, a, b).d);
+  }
+  return inside ? min : -min;
+}
+
+function rawHeight(x, z) {
+  // Garis pantai dibuat sedikit bergerigi supaya terasa alami.
+  const sd = coastDistance(x, z) + (fbm(x * 0.03, z * 0.03) - 0.5) * 9;
+  let h = sd > 0 ? smooth(0, 44, sd) * 4.6 + 0.25 : Math.max(-14, sd * 0.2 - 0.4);
+
+  if (sd > 0) {
+    const inland = smooth(10, 130, sd);
+    h += (fbm(x * 0.006 + 7, z * 0.006 + 3) - 0.42) * 11 * inland;
+    for (const m of MOUNTAINS) {
+      const d = Math.hypot(x - m.x, z - m.z);
+      if (d < m.r) {
+        const k = 1 - d / m.r;
+        const ridge = 0.74 + fbm(x * 0.018, z * 0.018) * 0.52;
+        h += Math.pow(k, 1.7) * m.h * ridge * smooth(0, 120, sd);
+      }
+    }
+    h = Math.max(h, 0.25);
+  }
+
+  for (const i of ISLANDS) {
+    const d = Math.hypot(x - i.x, z - i.z) + (fbm(x * 0.06, z * 0.06) - 0.5) * 12;
+    if (d < i.r) {
+      let ih = Math.pow(1 - d / i.r, i.volcano ? 1.35 : 0.8) * i.h + 0.5;
+      if (i.volcano && d < i.r * 0.14) ih -= (1 - d / (i.r * 0.14)) * 18;
+      h = Math.max(h, ih);
+    } else if (d < i.r + 30) {
+      h = Math.max(h, -(d - i.r) * 0.45);
+    }
+  }
+
+  for (const l of LAKES) {
+    const d = Math.hypot(x - l.x, (z - l.z) * 1.5);
+    if (d < l.r + 24) h = lerp(-3.5, h, smooth(l.r - 8, l.r + 24, d));
+  }
+  return h;
+}
+
+// Jalan dihaluskan jadi deretan titik rapat.
+export function sampleRoads() {
+  return ROADS.map((pts) => {
+    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p.x, 0, p.z)), false, 'centripetal');
+    return curve.getSpacedPoints(Math.ceil(curve.getLength() / 4));
+  });
+}
+
+export class Terrain {
+  constructor() {
+    const g = (this.grid = new Float32Array(N * N));
+    for (let j = 0; j < N; j++)
+      for (let i = 0; i < N; i++) g[j * N + i] = rawHeight(i * CELL - WORLD_HALF, j * CELL - WORLD_HALF);
+
+    // Ratakan area kota.
+    this.padHeight = {};
+    for (const p of PLACES) {
+      const target = clamp(this.height(p.x, p.z), 2.2, 22);
+      this.padHeight[p.id] = target;
+      this.stamp(p.x, p.z, p.pad + 30, (d, k) => {
+        g[k] = lerp(target, g[k], smooth(p.pad * 0.75, p.pad + 30, d));
+      });
+    }
+
+    // Ratakan koridor jalan: tinggi dihaluskan sepanjang jalur.
+    this.roads = sampleRoads();
+    this.roadHash = new Map();
+    this.roads.forEach((pts, ri) => {
+      let hs = pts.map((p) => Math.max(1.8, this.height(p.x, p.z)));
+      for (let pass = 0; pass < 24; pass++)
+        hs = hs.map((h, i) => (hs[Math.max(0, i - 1)] + h * 2 + hs[Math.min(hs.length - 1, i + 1)]) / 4);
+      const best = new Map();
+      pts.forEach((p, i) => {
+        p.y = hs[i];
+        const key = hashKey(p.x, p.z);
+        if (!this.roadHash.has(key)) this.roadHash.set(key, []);
+        this.roadHash.get(key).push({ x: p.x, z: p.z, ri, i });
+        this.stamp(p.x, p.z, 34, (d, k) => {
+          const cur = best.get(k);
+          if (!cur || d < cur.d) best.set(k, { d, h: p.y });
+        });
+      });
+      for (const [k, { d, h }] of best) g[k] = lerp(h, g[k], smooth(13, 34, d));
+    });
+  }
+
+  // Titik jalan terdekat dalam radius (maks ±ROAD_CELL).
+  nearRoad(x, z, radius = ROAD_CELL) {
+    const i = Math.floor(x / ROAD_CELL), j = Math.floor(z / ROAD_CELL);
+    let best = null, bd = radius;
+    for (let a = i - 1; a <= i + 1; a++)
+      for (let b = j - 1; b <= j + 1; b++)
+        for (const s of this.roadHash.get(a * 100000 + b) || []) {
+          const d = Math.hypot(s.x - x, s.z - z);
+          if (d < bd) { bd = d; best = s; }
+        }
+    return best && { ...best, d: bd };
+  }
+
+  stamp(x, z, r, fn) {
+    const i0 = Math.max(0, Math.floor((x - r + WORLD_HALF) / CELL));
+    const i1 = Math.min(N - 1, Math.ceil((x + r + WORLD_HALF) / CELL));
+    const j0 = Math.max(0, Math.floor((z - r + WORLD_HALF) / CELL));
+    const j1 = Math.min(N - 1, Math.ceil((z + r + WORLD_HALF) / CELL));
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(i * CELL - WORLD_HALF - x, j * CELL - WORLD_HALF - z);
+        if (d <= r) fn(d, j * N + i);
+      }
+  }
+
+  // Interpolasi segitiga yang sama persis dengan mesh, jadi kaki tidak tenggelam.
+  height(x, z) {
+    const fx = clamp((x + WORLD_HALF) / CELL, 0, N - 1.001);
+    const fz = clamp((z + WORLD_HALF) / CELL, 0, N - 1.001);
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+    const g = this.grid;
+    const a = g[j * N + i], b = g[j * N + i + 1], c = g[(j + 1) * N + i], d = g[(j + 1) * N + i + 1];
+    return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
+  }
+
+  slope(x, z) {
+    return Math.hypot(this.height(x + 3, z) - this.height(x - 3, z), this.height(x, z + 3) - this.height(x, z - 3)) / 6;
+  }
+
+  onRoad(x, z, margin = 6.5) {
+    return !!this.nearRoad(x, z, margin);
+  }
+
+  colorAt(x, z, h, steep, out) {
+    const n = fbm(x * 0.05, z * 0.05);
+    const volcano = ISLANDS[0];
+    if (Math.hypot(x - volcano.x, z - volcano.z) < volcano.r + 4 && h > 0.2)
+      return out.setHex(h > 30 ? 0x6b4a3a : n > 0.55 ? 0x453d39 : 0x35302e);
+    if (h < -1) return out.setHex(0x8f9a78);
+    if (h < 1.3) return out.setHex(n > 0.5 ? 0xe8d49a : 0xdfc98c);
+    if (h > 150) return out.setHex(0x8c8f80);
+    if (steep > 0.95) return out.setHex(n > 0.5 ? 0x8a7354 : 0x7d684d);
+    if (h > 52) return out.setHex(n > 0.5 ? 0x2f6b3a : 0x38753d);
+    // Bercak tanah merah khas pekarangan dan ladang.
+    if (fbm(x * 0.021 + 31, z * 0.021) > 0.66) return out.setHex(n > 0.5 ? 0xa5623a : 0x96683c);
+    const palette = [0x5f9e3c, 0x6dac42, 0x7fb646, 0x569338];
+    return out.setHex(palette[Math.min(3, Math.floor(clamp((n - 0.25) * 2, 0, 0.999) * 4))]);
+  }
+
+  // Satu potongan tanah. step 1 = detail, 4 = jauh. Pinggirannya diberi "rok" penutup celah.
+  chunkGeometry(cx, cz, step) {
+    const ci = cx * CHUNK, cj = cz * CHUNK;
+    const w = Math.min(CHUNK, N - 1 - ci), d = Math.min(CHUNK, N - 1 - cj);
+    const xs = [], zs = [];
+    for (let i = 0; i < w; i += step) xs.push(i);
+    for (let j = 0; j < d; j += step) zs.push(j);
+    xs.push(w); zs.push(d);
+    const pos = [], col = [], uv = [], idx = [];
+    const color = new THREE.Color();
+    const vertex = (i, j, drop = 0) => {
+      const x = (ci + i) * CELL - WORLD_HALF, z = (cj + j) * CELL - WORLD_HALF;
+      const h = this.grid[(cj + j) * N + ci + i];
+      pos.push(x, h - drop, z);
+      uv.push(x / 17, z / 17);
+      this.colorAt(x, z, h, this.slope(x, z), color);
+      col.push(color.r, color.g, color.b);
+      return pos.length / 3 - 1;
+    };
+    for (const j of zs) for (const i of xs) vertex(i, j);
+    const W = xs.length;
+    for (let j = 0; j < zs.length - 1; j++)
+      for (let i = 0; i < W - 1; i++) {
+        const a = j * W + i, b = a + 1, c = a + W, e = c + 1;
+        idx.push(a, c, b, b, c, e);
+      }
+    const edges = [xs.map((i, k) => [i, 0, k]), xs.map((i, k) => [i, d, (zs.length - 1) * W + k]),
+      zs.map((j, k) => [0, j, k * W]), zs.map((j, k) => [w, j, k * W + W - 1])];
+    for (const edge of edges)
+      for (let k = 0; k < edge.length - 1; k++) {
+        const [i0, j0, a] = edge[k], [i1, j1, b] = edge[k + 1];
+        const c = vertex(i0, j0, 7), e = vertex(i1, j1, 7);
+        idx.push(a, c, b, b, c, e, a, b, c, b, e, c);
+      }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  surfaceY(x, z, base, ri) {
+    return Math.max(this.height(x, z), base - 0.1) + 0.22 + ri * 0.004;
+  }
+}
