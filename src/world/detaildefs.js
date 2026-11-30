@@ -1,5 +1,7 @@
 // Penempatan perabot halaman dan isi pinggir jalan. Murni data, bisa dites tanpa grafis.
 import { rng } from '../core/math.js';
+import { PLACES } from './geo.js';
+import { PLACE_STALLS } from '../game/local-rules.js';
 
 // Benda padat tiap jenis: [jari-jari m, bahan] atau soft = bisa diterobos.
 export const DETAIL_SOLIDS = {
@@ -16,6 +18,14 @@ export const DETAIL_SOLIDS = {
   pengaman: { r: 0.6, m: 'besi' },
   bendera: { r: 0.08, m: 'besi' },
   kandangAyam: { r: 0.65, m: 'kayu' },
+  lapakNanas: { r: 1.15, m: 'kayu' },
+  lapakKeripik: { r: 1.15, m: 'kayu' },
+  lapakKopi: { r: 1.15, m: 'kayu' },
+  lapakPisang: { r: 1.15, m: 'kayu' },
+  lapakLada: { r: 1.15, m: 'kayu' },
+  lapakSingkong: { r: 1.15, m: 'kayu' },
+  rakIkan: { r: 1.15, m: 'kayu' },
+  getahDamar: { r: 0.95, soft: 2.6 },
 };
 
 const VILLAGE = new Set(['kota', 'kampung', 'bali']);
@@ -140,5 +150,38 @@ export function planDetails(terrain, zones, buildings) {
       else if (zone === 'kampung' && rand() < 0.16) drop(rand() < 0.5 ? 'jemurKopi' : 'umbul', n, half + 2.8, 0);
     }
   });
+  planStalls(terrain, put, out);
   return out;
+}
+
+// Lapak hasil bumi khas daerah: beberapa titik di tepi jalan yang menuju tiap daerah.
+const STALL_REACH = 300, STALL_GAP = 55, STALLS_PER_PLACE = 4;
+
+function planStalls(terrain, put, out) {
+  for (const place of PLACES) {
+    const kinds = PLACE_STALLS[place.id];
+    if (!kinds) continue;
+    const mine = [];
+    terrain.roads.forEach((road, ri) => {
+      for (let i = 4; i < road.length - 4 && mine.length < STALLS_PER_PLACE; i += 3) {
+        const p = road[i], gap = Math.hypot(p.x - place.x, p.z - place.z);
+        if (gap < place.pad * 0.55 || gap > STALL_REACH) continue;
+        if (mine.some((m) => Math.hypot(m.x - p.x, m.z - p.z) < STALL_GAP)) continue;
+        const a = road[i - 1], b = road[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const dx = (b.x - a.x) / len, dz = (b.z - a.z) / len;
+        const off = terrain.roadHalf(ri) + 3.3;
+        for (const n of [-1, 1]) {
+          const x = p.x - dz * off * n, z = p.z + dx * off * n;
+          // Harus rata dan tidak menumpuk dengan benda pinggir jalan lain.
+          if (Math.abs(terrain.height(x, z) - p.y) > 0.9 || out.some((d) => d.type !== 'selokan' && Math.hypot(d.x - x, d.z - z) < 2.8)) continue;
+          const type = kinds[mine.length % kinds.length];
+          // Bagian depan lapak menghadap jalan.
+          if (!put(type, x, z, Math.atan2(dx, dz) + (n * Math.PI) / 2)) continue;
+          Object.assign(out[out.length - 1], { stall: place.id });
+          mine.push({ x: p.x, z: p.z });
+          break;
+        }
+      }
+    });
+  }
 }

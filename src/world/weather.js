@@ -148,6 +148,8 @@ export class Weather {
     }
 
     this.world.setWetness(this.wet);
+    // Tebal awan dan kabut menentukan tutupan langit.
+    this.sky.skyUniforms.uCover.value = clamp(Math.max(this.cloud, this.mist * 0.85), 0, 1);
 
     const riding = player.mode === 'motor';
     const dark = Math.max(night, this.rain * 0.45, this.mist * 0.5);

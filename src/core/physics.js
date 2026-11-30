@@ -1,5 +1,5 @@
 // Fisika kendaraan dan benturan. Murni angka (satuan meter, detik, kilogram), bisa dites.
-import { clamp } from './math.js';
+import { clamp, damp } from './math.js';
 
 export const G = 9.81;
 
@@ -23,7 +23,7 @@ export function surfaceAt(name, wet) {
 }
 
 // Motor bebek 110 cc: motor 100 kg + pengendara 65 kg.
-export const MOTOR = { mass: 165, power: 6500, launch: 4.3, brake: 7.6, drag: 0.0022 };
+export const MOTOR = { reverse: 1.6, mass: 165, power: 6500, launch: 4.3, brake: 7.6, drag: 0.0022 };
 
 // Percepatan searah motor. grade = tanjakan (naik positif), throttle 0..1, brake 0..1.
 export function motorAccel(v, { throttle = 0, brake = 0, surface, grade = 0, boost = 1, handbrake = false, spec = MOTOR }) {
@@ -40,6 +40,22 @@ export function motorAccel(v, { throttle = 0, brake = 0, surface, grade = 0, boo
   if (handbrake) resist += surface.mu * G * 0.55;
   a -= dir * resist;
   return a;
+}
+
+// Satu langkah kendali memanjang kendaraan: gas, rem, lalu mundur bila S tetap ditahan saat berhenti.
+// pedal: 1 = W, -1 = S, 0 = lepas.
+export function driveStep(v, dt, { pedal = 0, surface, grade = 0, boost = 1, handbrake = false, spec = MOTOR }) {
+  if (pedal < 0 && v <= 0.4) {
+    // Gigi mundur (mobil) atau didorong kaki (motor dan sepeda). Lumpur dan air memperlambatnya.
+    const top = (spec.reverse ?? 1.6) * Math.min(1, 0.35 + surface.mu);
+    return damp(v, -top, 2.4, dt);
+  }
+  const throttle = pedal > 0 ? 1 : 0, brake = pedal < 0 ? 1 : 0;
+  let next = v + motorAccel(v, { throttle, brake, surface, grade, boost, handbrake, spec }) * dt;
+  // Hambatan dan rem tidak boleh membalik arah gerak.
+  if (!throttle && v !== 0 && Math.sign(next) !== Math.sign(v)) next = 0;
+  // Hanya sisa laju yang sangat kecil yang dianggap diam.
+  return !throttle && Math.abs(next) < 0.25 && Math.abs(next) <= Math.abs(v) ? 0 : next;
 }
 
 // Belok: dibatasi radius putar saat pelan dan kemiringan serta cengkeraman saat cepat.
@@ -77,6 +93,24 @@ export function collide(va, vb, nx, nz, massA, massB, restitution = 0.2, frictio
   vb.z -= (j * nz + jt * tz) * invB;
   return closing;
 }
+
+// Badan memanjang (kendaraan, gajah, orang) berbentuk kapsul: ruas sepanjang badan dengan jari-jari halfW.
+// yaw 0 berarti menghadap +Z. Mengembalikan normal dari badan ke lingkaran beserta dalamnya tembus.
+export function bodyContact(px, pz, radius, { x, z, yaw = 0, halfL = 0, halfW }) {
+  const sx = Math.sin(yaw), sz = Math.cos(yaw), reach = Math.max(0, halfL - halfW);
+  const along = clamp((px - x) * sx + (pz - z) * sz, -reach, reach);
+  const ox = px - x - sx * along, oz = pz - z - sz * along;
+  const gap = Math.hypot(ox, oz), min = halfW + radius;
+  if (gap >= min) return null;
+  // Tepat di garis tengah: dorong ke samping.
+  return gap > 1e-4 ? { nx: ox / gap, nz: oz / gap, depth: min - gap } : { nx: sz, nz: -sx, depth: min };
+}
+
+// Titik-titik lingkaran di sepanjang badan, supaya moncong dan ekor kendaraan ikut menabrak.
+export const hullOffsets = (halfL, radius) => {
+  const reach = Math.max(0, halfL - radius);
+  return reach < 0.15 ? [0] : reach > radius * 2 ? [0, reach, -reach, reach / 2, -reach / 2] : [0, reach, -reach];
+};
 
 // Bahan benda padat.
 export const MATERIALS = {

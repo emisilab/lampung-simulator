@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { person, animatePerson, sit, motorbike, boat } from '../world/models.js';
 import { clamp, damp, angleDamp } from '../core/math.js';
 import { WORLD_HALF, ISLANDS } from '../world/geo.js';
-import { G, MATERIALS, surfaceAt, motorAccel, cornering, leanAngle, collide } from '../core/physics.js';
+import { G, MATERIALS, surfaceAt, driveStep, cornering, leanAngle, collide, hullOffsets } from '../core/physics.js';
 import { DIFFICULTY } from '../game/modes.js';
 import { DIRT, BROKEN } from '../world/roaddamage.js';
 import { waveHeight } from '../world/waves.js';
 import { VEHICLES } from '../core/vehicles.js';
+import { defaultCharacter, normalizeCharacter, characterMods, personOptions, motorbikeOptions, hatDefaultHex } from '../game/character.js';
 
 const DEEP = -0.9; // batas air yang tidak bisa dilalui jalan kaki
 const SHALLOW = -0.7; // batas perahu
@@ -50,23 +51,82 @@ export class Player {
     this.air = 0;
     this.wobbleTime = 0;
 
-    this.motor = motorbike(); // badan kendaraan yang sedang dipakai; Si Jalu kalau tidak ada yang lain
+    this.character = defaultCharacter();
+    this.mods = characterMods(this.character);
+    const bikeOpt = motorbikeOptions(this.character);
+    this.ponchoColor = bikeOpt.ponchoColor;
+    this.lookSig = '';
+    this.bikeSig = '';
+    this.boatColor = bikeOpt.boatColor;
+
+    this.motor = motorbike(bikeOpt.color, { accent: bikeOpt.accent, seatColor: bikeOpt.seatColor, extra: bikeOpt.extra }); // badan kendaraan yang sedang dipakai; Si Jalu kalau tidak ada yang lain
     this.motorYaw = 0;
     this.spec = VEHICLES.motor; // spesifikasi kendaraan yang sedang dinaiki (core/vehicles.js)
     this.jalu = { id: 'jalu', kind: 'motor', spec: VEHICLES.motor, mesh: this.motor, owner: 'player', fuel: 100, tire: 100, rented: false, stolen: false };
     this.ride = null; // kendaraan yang sedang dinaiki, null kalau berjalan kaki
     this.onRelease = null; // dipanggil dengan kendaraan selain Si Jalu yang baru ditinggalkan
-    this.boatMesh = boat(0xe8661f);
+    this.boatMesh = boat(bikeOpt.boatColor);
     this.boatMesh.visible = false;
     scene.add(this.motor, this.boatMesh);
-    this.setHat(null);
+    this.applyCharacter(this.character);
+  }
+
+  applyCharacter(raw) {
+    const char = normalizeCharacter(raw);
+    this.character = char;
+    this.mods = characterMods(char);
+    this.hat = char.look.hat;
+    const lookSig = JSON.stringify(char.look);
+    if (!this.model || this.lookSig !== lookSig) {
+      const prevPos = this.model?.position.clone();
+      const prevRot = this.model?.rotation.clone();
+      const prevVis = this.model ? this.model.visible : true;
+      if (this.model) this.scene.remove(this.model);
+      this.coat = null;
+      this.model = person(personOptions(char));
+      if (prevPos) this.model.position.copy(prevPos);
+      if (prevRot) this.model.rotation.copy(prevRot);
+      this.model.visible = prevVis;
+      this.scene.add(this.model);
+      this.lookSig = lookSig;
+    }
+
+    const opt = motorbikeOptions(char);
+    this.ponchoColor = opt.ponchoColor;
+    const bikeSig = `${opt.color}|${opt.accent}|${opt.seatColor}|${opt.extra}`;
+    if (this.bikeSig && this.bikeSig !== bikeSig && this.jalu?.mesh) {
+      const old = this.jalu.mesh;
+      const usingJalu = this.motor === old;
+      const next = motorbike(opt.color, { accent: opt.accent, seatColor: opt.seatColor, extra: opt.extra });
+      next.position.copy(old.position);
+      next.rotation.copy(old.rotation);
+      next.visible = old.visible;
+      this.scene.remove(old);
+      this.scene.add(next);
+      this.jalu.mesh = next;
+      if (usingJalu) this.motor = next;
+    }
+    this.bikeSig = bikeSig;
+
+    if (this.boatColor !== opt.boatColor && this.boatMesh) {
+      const old = this.boatMesh;
+      const next = boat(opt.boatColor);
+      next.position.copy(old.position);
+      next.rotation.copy(old.rotation);
+      next.visible = old.visible;
+      this.scene.remove(old);
+      this.scene.add(next);
+      this.boatMesh = next;
+      this.boatColor = opt.boatColor;
+    }
   }
 
   setHat(hat) {
-    this.hat = hat;
-    if (this.model) this.scene.remove(this.model);
-    this.model = person({ shirt: 0xc8322b, pants: 0x27344f, hat, sarong: null });
-    this.scene.add(this.model);
+    const next = {
+      ...this.character,
+      look: { ...this.character.look, hat: hat || null, hatColor: hat ? hatDefaultHex(hat) : this.character.look.hatColor },
+    };
+    this.applyCharacter(next);
   }
 
   stop() {
@@ -208,7 +268,7 @@ export class Player {
   fall(kind) {
     if (!this.spec.twoWheel) return false; // roda empat tidak terguling
     if (this.fallen > 0 || this.fallCooldown > 0) return false;
-    this.fallen = 2.4;
+    this.fallen = 2.4 * this.mods.fallDurationMul;
     this.fallCooldown = 20;
     this.speed *= 0.35;
     this.side *= 0.35;
@@ -244,7 +304,7 @@ export class Player {
     for (let i = 0; i < steps; i++) {
       this.pos.x += (v.x * dt) / steps;
       this.pos.z += (v.z * dt) / steps;
-      for (const c of this.world.contacts(this.pos, radius)) {
+      for (const c of this.hullContacts(radius)) {
         this.pos.x += c.nx * c.depth;
         this.pos.z += c.nz * c.depth;
         if (c.soft) {
@@ -273,15 +333,23 @@ export class Player {
     if (changed) this.setVelocity(v);
   }
 
+  // Benda diam yang tertembus badan: satu lingkaran untuk pejalan kaki, beberapa sepanjang badan kendaraan.
+  *hullContacts(radius) {
+    const halfL = this.mode === 'motor' ? this.spec.halfL : 0;
+    const s = Math.sin(this.heading), c = Math.cos(this.heading);
+    for (const offset of hullOffsets(halfL, radius))
+      yield* this.world.contacts({ x: this.pos.x + s * offset, z: this.pos.z + c * offset }, radius);
+  }
+
   // Dipanggil saat membentur sesuatu dengan kecepatan tegak lurus `speed`.
   bang(speed, material, nx, nz) {
     if (this.mode !== 'motor' || speed < 2.5) return;
     // Menyerempet membuat arah motor ikut terbelok menyusuri benda.
     const along = this.velocity();
     if ((nx || nz) && Math.hypot(along.x, along.z) > 3 && speed < 8) this.heading = angleDamp(this.heading, Math.atan2(along.x, along.z), 6, 0.1);
-    this.joltVel += Math.min(3, speed * 0.28);
-    const fell = speed > this.rules.crashFall && this.fall('tabrak');
-    if (speed > 6) this.tire = Math.max(0, this.tire - (speed - 6) * 0.8 * this.rules.tireWear * this.spec.shock);
+    this.joltVel += Math.min(3, speed * 0.28 * this.mods.shockMul);
+    const fell = speed > this.rules.crashFall * this.mods.crashFallMul && this.fall('tabrak');
+    if (speed > 6) this.tire = Math.max(0, this.tire - (speed - 6) * 0.8 * this.rules.tireWear * this.mods.tireWearMul * this.spec.shock);
     if (!this.crash || this.crash.speed < speed) this.crash = { speed, material, fell };
   }
 
@@ -289,10 +357,11 @@ export class Player {
     const moving = axis.x || axis.y;
     const run = input.down('ShiftLeft', 'ShiftRight');
     const ground = this.readSurface();
-    const drag = ground.name === 'air' ? 0.45 : ground.name === 'sawah' ? 0.5 : ground.name === 'semak' ? 0.75 : ground.name === 'tanah' && this.wet > 0.5 ? 0.8 : 1;
+    let drag = ground.name === 'air' ? 0.45 : ground.name === 'sawah' ? 0.5 : ground.name === 'semak' ? 0.75 : ground.name === 'tanah' && this.wet > 0.5 ? 0.8 : ground.name === 'pasir' ? 0.86 : 1;
+    if ((ground.name === 'air' || ground.name === 'pasir') && this.mods.sandWaterBoost > 1) drag = Math.min(1, drag * this.mods.sandWaterBoost);
     const grade = this.grade();
-    let top = (run ? 5.6 : 2.4) * (this.boost > 0 ? 1.35 : 1) * drag;
-    top *= clamp(1 - Math.max(0, grade) * 0.9, 0.55, 1);
+    let top = (run ? 5.6 : 2.4) * this.mods.footSpeedMul * (this.boost > 0 ? 1.35 : 1) * drag;
+    top *= clamp(1 - Math.max(0, grade) * 0.9 * (1 - this.mods.slopeResist), 0.55, 1);
     // Tanah licin membuat langkah lebih lambat berubah arah dan berhenti.
     const response = 4 + ground.mu * 10;
     if (moving) {
@@ -309,7 +378,7 @@ export class Player {
       this.speed = this.side = 0;
     }
     if (this.grounded && input.hit('Space')) {
-      this.vy = this.jumpBoost > 0 ? 5.6 : 3.7; // lompat sekitar 0,7 m
+      this.vy = (this.jumpBoost > 0 ? 5.6 : 3.7) * this.mods.jumpMul; // lompat sekitar 0,7 m
       this.grounded = false;
     }
     const floor = Math.max(this.world.ground(this.pos.x, this.pos.z), -0.75);
@@ -330,6 +399,7 @@ export class Player {
 
   updateMotor(dt, input, axis) {
     const ground = this.readSurface();
+    this.under = ground.name;
     const flat = this.tire <= 0;
     const airborne = !this.grounded;
     const handbrake = input.down('Space');
@@ -337,23 +407,17 @@ export class Player {
     this.steer = damp(this.steer, axis.x, axis.x ? 6.5 : 9, dt);
 
     if (!airborne) {
-      const grip = { ...ground, mu: ground.mu * this.rules.grip * (flat ? 0.6 : 1) };
-      let throttle = axis.y > 0 ? 1 : 0;
-      let brake = axis.y < 0 && this.speed > 0.4 ? 1 : 0;
-      let boost = input.down('ShiftLeft', 'ShiftRight') ? 1.25 : 1;
+      const grip = { ...ground, mu: ground.mu * this.rules.grip * this.mods.gripMul * (flat ? 0.6 : 1) };
+      const brake = axis.y < 0 && this.speed > 0.4 ? 1 : 0;
+      let boost = (input.down('ShiftLeft', 'ShiftRight') ? 1.25 : 1) * this.mods.motorBoostMul;
       if (this.boost > 0) boost *= 1.3;
       const surface = flat ? { ...grip, roll: grip.roll + 3.2 } : grip;
       if (this.fuel <= 0) {
         // Mesin mati: motor didorong pelan.
         this.speed = damp(this.speed, axis.y * 1.6, 2, dt);
-      } else if (axis.y < 0 && this.speed <= 0.4) {
-        this.speed = damp(this.speed, -1.6, 3, dt); // mundur didorong kaki
       } else {
-        const next = this.speed + motorAccel(this.speed, { throttle, brake, surface, grade: this.grade(), boost, handbrake, spec: this.spec }) * dt;
-        // Hambatan tidak boleh membalik arah gerak.
-        this.speed = this.speed > 0 && next < 0 && !throttle ? 0 : next;
+        this.speed = driveStep(this.speed, dt, { pedal: Math.sign(axis.y), surface, grade: this.grade(), boost, handbrake, spec: this.spec });
       }
-      if (!throttle && Math.abs(this.speed) < 0.25) this.speed = 0;
 
       const turn = cornering(this.speed, this.steer, grip, this.rules.assist, handbrake && Math.abs(this.speed) > 4, this.spec.turnRadius, this.spec.maxYaw);
       this.yawRate = turn.yaw;
@@ -361,7 +425,7 @@ export class Player {
       this.side += turn.slide * -Math.sign(this.steer) * dt * 0.75;
       // Roda belakang geal-geol di lumpur dan jalan licin.
       this.wobbleTime += dt * (4 + Math.abs(this.speed) * 0.22);
-      const slick = clamp((0.5 - grip.mu) * 3, 0, 1) * this.rules.wobble;
+      const slick = clamp((0.5 - grip.mu) * 3, 0, 1) * this.rules.wobble * this.mods.wobbleMul;
       if (slick && Math.abs(this.speed) > 5) {
         const sway = Math.sin(this.wobbleTime) * Math.sin(this.wobbleTime * 0.37) * slick;
         this.heading += sway * 0.3 * dt;
@@ -398,8 +462,8 @@ export class Player {
     if (free <= floor + 0.04) {
       if (!this.grounded && this.air > 0.18) {
         const slam = Math.max(0, climb - this.vy);
-        this.joltVel += Math.min(3.2, slam * 0.5);
-        if (slam > 4) this.crash = { speed: slam * 0.7, material: 'tanah', fell: slam > this.rules.crashFall && this.fall('mendarat') };
+        this.joltVel += Math.min(3.2, slam * 0.5 * this.mods.shockMul);
+        if (slam > 4) this.crash = { speed: slam * 0.7, material: 'tanah', fell: slam > this.rules.crashFall * this.mods.crashFallMul && this.fall('mendarat') };
       }
       this.pos.y = floor;
       this.vy = clamp(climb, -6, 3.5);
@@ -418,18 +482,18 @@ export class Player {
     const hole = road.at(fx, fz);
     const pace = Math.abs(this.speed);
     if (hole && hole !== this.lastHole && pace > 2) {
-      const strength = clamp(pace / 20, 0.15, 1) * hole.depth * this.spec.shock;
-      this.speed *= 1 - 0.3 * strength * rules.holeDrag;
-      this.joltVel += strength * 2.6 * rules.holeDrag;
-      this.heading += (Math.random() - 0.5) * 0.18 * strength * rules.wobble;
-      if (pace > 10 && this.tire > 0) this.tire = Math.max(0, this.tire - strength * 5.5 * rules.tireWear);
+      const strength = clamp(pace / 20, 0.15, 1) * hole.depth * this.spec.shock * this.mods.shockMul;
+      this.speed *= 1 - 0.3 * strength * rules.holeDrag * this.mods.holeDragMul;
+      this.joltVel += strength * 2.6 * rules.holeDrag * this.mods.holeDragMul;
+      this.heading += (Math.random() - 0.5) * 0.18 * strength * rules.wobble * this.mods.wobbleMul;
+      if (pace > 10 && this.tire > 0) this.tire = Math.max(0, this.tire - strength * 5.5 * rules.tireWear * this.mods.tireWearMul);
       const flooded = hole.wet || this.wet > 0.5;
       this.impact = { strength, wet: flooded, x: fx, y: hole.y, z: fz };
-      if (flooded && hole.depth > 0.75 && pace > 18 && Math.random() < rules.wetFall && this.fall('lubang')) this.impact.fell = true;
+      if (flooded && hole.depth > 0.75 && pace > 18 && Math.random() < rules.wetFall / this.mods.crashFallMul && this.fall('lubang')) this.impact.fell = true;
     }
     this.lastHole = hole;
     // Getaran halus di ruas rusak, goyang kalau ban bocor.
-    if (this.surface && pace > 4) this.joltVel += (Math.random() - 0.5) * this.surface * pace * 0.017 * this.spec.shock;
+    if (this.surface && pace > 4) this.joltVel += (Math.random() - 0.5) * this.surface * pace * 0.017 * this.spec.shock * this.mods.shockMul;
     if (flat && pace > 1) {
       this.joltVel += (Math.random() - 0.5) * 0.45;
       this.heading += Math.sin(performance.now() / 90) * 0.3 * dt;
@@ -437,9 +501,9 @@ export class Player {
   }
 
   updateBoat(dt, input, axis) {
-    const top = input.down('ShiftLeft', 'ShiftRight') ? 17 : 14;
+    const top = (input.down('ShiftLeft', 'ShiftRight') ? 17 : 14) * this.mods.boatSpeedMul;
     // Hambatan air naik kuadrat; mesin tempel mendorong lembut.
-    const thrust = axis.y > 0 ? 4.2 : axis.y < 0 ? -2.4 : 0;
+    const thrust = (axis.y > 0 ? 4.2 : axis.y < 0 ? -2.4 : 0) * this.mods.boatSpeedMul;
     const resist = this.speed * Math.abs(this.speed) * (4.2 / (top * top)) + this.speed * 0.12;
     this.speed += (thrust - resist) * dt;
     this.steer = damp(this.steer, axis.x, 2.6, dt);

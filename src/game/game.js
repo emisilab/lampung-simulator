@@ -1,4 +1,6 @@
 // Logika permainan: misi, interaksi, benda yang bisa dipungut, dan finale.
+import { Solids } from '../actors/solids.js';
+import { clampRep } from './vehicle-rules.js';
 import * as THREE from 'three';
 import { person, animatePerson, talkPerson, elephant, animateElephant, box, ball, cone, cyl, group, mat, bake } from '../world/models.js';
 import { label } from '../world/landmarks.js';
@@ -12,10 +14,13 @@ import { MudScreen } from '../world/weather.js';
 import { Street } from './street.js';
 import { Rides } from './rides.js';
 import { Crew } from './crew.js';
+import { Homes } from './homes.js';
 import { chatAgent, greetingFor, rapportOf } from './folk.js';
+import { STALLS } from './local-rules.js';
 import { ASK } from './talk-npc.js';
 import { priced } from './street-rules.js';
 import { placeProfile, ZONE_FACTS } from '../data/lampung-kb.js';
+import { statBudget, hatDefaultHex, normalizeCharacter } from './character.js';
 import { rng, angleDamp, clamp } from '../core/math.js';
 
 export const rupiah = (n) => 'Rp' + n.toLocaleString('id-ID');
@@ -43,7 +48,7 @@ export class Game {
     this.buildCoins();
     this.buildScrolls();
     this.buildMarkers();
-    player.setHat(state.hat);
+    this.syncCharacter();
     player.tire = state.tire;
     this.splashes = new Splashes(scene);
     this.mud = new MudScreen();
@@ -57,8 +62,29 @@ export class Game {
     Object.defineProperty(player.jalu, 'fuel', { get: () => state.fuel, set: (v) => { state.fuel = v; }, configurable: true });
     this.crew = new Crew(this);
     this.rides = new Rides(this);
+    this.homes = new Homes(this);
+    this.solids = new Solids({
+      player, life: this.life, world: this.world,
+      parked: () => this.rides.fleet.parked,
+      quest: () => [this.tamong, ...this.npcs],
+      extra: () => this.homes.people(),
+      onPerson: (a, hard, line) => this.bumpPerson(a, hard, line),
+      onVehicle: (v, hard, tipped) => this.bumpVehicle(v, hard, tipped),
+    });
     player.fuel = state.fuel;
     if (state.active) this.startRun(this.quest(state.active), true);
+  }
+
+  syncCharacter() {
+    this.state.character = normalizeCharacter(this.state.character, this.state);
+    this.state.hat = this.state.character.look.hat;
+    this.player.applyCharacter(this.state.character);
+    this.ui.playerName = this.state.character.name || 'Kamu';
+  }
+
+  notifyBudgetGain(before) {
+    const after = statBudget(this.state);
+    if (after > before) this.ui.toast(`Poin atribut naik (${after} poin)! Tekan C untuk tingkatkan karakter.`, 'good');
   }
 
   quest(id) {
@@ -235,16 +261,19 @@ export class Game {
 
   async completeQuest() {
     const q = this.run.quest;
+    const prevBudget = statBudget(this.state);
     this.clearRun();
     this.state.active = null;
     if (!this.state.done.includes(q.id)) this.state.done.push(q.id);
-    this.state.money += q.reward.money;
+    const rewardMoney = Math.round((q.reward.money * (this.player.mods?.rewardMul ?? 1)) / 500) * 500;
+    this.state.money += rewardMoney;
     this.state.items.push(q.reward.item);
     this.persist();
     this.audio.play('ok');
     await this.ui.dialog(q.outro);
-    this.ui.banner(`${q.reward.item} didapat`, `+${rupiah(q.reward.money)} · Bekal ${this.state.done.length}/${QUESTS.length}`);
+    this.ui.banner(`${q.reward.item} didapat`, `+${rupiah(rewardMoney)} · Bekal ${this.state.done.length}/${QUESTS.length}`);
     this.ui.toast(q.fact, 'fact');
+    this.notifyBudgetGain(prevBudget);
     if (this.state.done.length === QUESTS.length) this.ui.toast('Semua bekal lengkap! Tamong menunggu di Menara Siger, Bakauheni.', 'good');
   }
 
@@ -289,9 +318,10 @@ export class Game {
     const solved = (this.state.solved ||= []);
     if (right && !solved.includes(i)) {
       solved.push(i);
-      this.state.money += 2000;
+      const prize = Math.round((2000 * (this.player.mods?.rewardMul ?? 1)) / 100) * 100;
+      this.state.money += prize;
       this.audio.play('coin');
-      this.ui.toast('Tebakan benar: +Rp2.000', 'good');
+      this.ui.toast(`Tebakan benar: +${rupiah(prize)}`, 'good');
     }
     this.persist();
     await this.ui.dialog([[name, right ? T.RIDDLE_RIGHT : T.RIDDLE_WRONG, as], [name, r.punch, as]]);
@@ -407,12 +437,14 @@ export class Game {
       { onKey: (c) => c === 'Escape' && this.ui.close() });
   }
 
-  // Harga jajan, lebih murah kalau ada teman pedagang.
+  // Harga jajan, lebih murah kalau ada teman pedagang atau karisma/bakat menawar tinggi.
   price(item) {
-    return Math.round((item.price * this.crew.shopFactor()) / 100) * 100;
+    return Math.round((item.price * this.crew.shopFactor() * (this.player.mods?.priceMul ?? 1)) / 100) * 100;
   }
 
   async openShop(shop) {
+    const keeper = this.homes?.keeperOfShop(shop);
+    if (keeper) this.partner = keeper.mesh;
     const gossip = WARUNG_GOSSIP[Math.floor(this.time) % WARUNG_GOSSIP.length];
     const render = () => {
       const body = h('div', {},
@@ -445,16 +477,22 @@ export class Game {
       }
       if (item.hat) {
         if (!owned) this.state.hats.push(item.hat);
-        this.state.hat = owned && this.state.hat === item.hat ? null : item.hat;
-        this.player.setHat(this.state.hat);
+        const nextHat = owned && this.state.hat === item.hat ? null : item.hat;
+        this.state.hat = nextHat;
+        this.state.character.look.hat = nextHat;
+        if (nextHat) this.state.character.look.hatColor = hatDefaultHex(nextHat);
+        this.syncCharacter();
       } else if (item.id === 'kopi') {
-        this.player.boost = 60;
-        this.ui.toast('Melek total! Kecepatan naik 60 detik.', 'good');
+        const secs = Math.round(60 * (this.player.mods?.buffDurationMul ?? 1));
+        this.player.boost = secs;
+        this.ui.toast(`Melek total! Kecepatan naik ${secs} detik.`, 'good');
       } else {
-        this.player.jumpBoost = 60;
-        this.ui.toast('Lempok masuk, tenaga loncat naik 60 detik.', 'good');
+        const secs = Math.round(60 * (this.player.mods?.buffDurationMul ?? 1));
+        this.player.jumpBoost = secs;
+        this.ui.toast(`Lempok masuk, tenaga loncat naik ${secs} detik.`, 'good');
       }
       this.audio.play('coin');
+      this.homes?.onShopBuy(shop);
       this.persist();
       this.redrawing = true;
       render();
@@ -624,14 +662,54 @@ export class Game {
       const shop = this.world.shops.find((s) => close(s.x, s.z, 4.2));
       const dock = this.world.docks.find((d) => close(d.x + d.dx * 16, d.z + d.dz * 16, 13));
       const folk = this.life.nearestFolk(p, 3);
+      const home = this.homes.action();
+      const folkD = folk ? Math.hypot(folk.mesh.position.x - p.x, folk.mesh.position.z - p.z) : Infinity;
       if (out.length) { /* aksi jalanan sudah mengisi tombol E */ } else if (shop) out.push(['E', `Jajan di ${shop.name}`, () => this.openShop(shop)]);
       else if (dock) out.push(['E', `Naik perahu (${dock.name})`, () => { pl.board(dock); this.rig.yaw = pl.heading; this.audio.play('splash'); }]);
+      else if (this.nearStall(p)) out.push(this.stallAction(this.nearStall(p)));
+      else if (home && home.dist <= folkD) out.push(home.act);
       else if (folk) out.push(['E', `Ngobrol dengan ${rapportOf(this.state, folk) ? folk.p.name : folk.p.title.toLowerCase()}`, () => this.chatFolk(folk)]);
     }
     out.push(...this.rides.footActions());
     if (pl.motorDistance() < 2.7) out.push(['F', 'Naik Si Jalu', () => this.rides.board(pl.jalu)]);
     else out.push(['F', 'Panggil Si Jalu', () => this.callMotor()]);
     return out;
+  }
+
+  // Lapak hasil bumi di pinggir jalan.
+  nearStall(p) {
+    this.stalls ||= this.world.scenery.details.filter((d) => d.stall);
+    return this.stalls.find((s) => Math.abs(s.x - p.x) < 3 && Math.abs(s.z - p.z) < 3 && Math.hypot(s.x - p.x, s.z - p.z) < 2.9);
+  }
+
+  stallAction(stall) {
+    const def = STALLS[stall.type];
+    const label = def.price ? `${def.action} (${rupiah(priced(def.price, this.player.rules.price))})` : def.action;
+    return ['E', label, () => this.useStall(stall.type)];
+  }
+
+  useStall(type) {
+    const def = STALLS[type], cost = def.price ? priced(def.price, this.player.rules.price) : 0;
+    if (cost > this.state.money) return this.ui.toast('Uangnya belum cukup. Narik paket dulu, yuk.');
+    if (cost) {
+      this.state.money -= cost;
+      this.player.boost = Math.max(this.player.boost, def.boost);
+      this.audio.play('coin');
+      this.ui.toast(`${def.text} -${rupiah(cost)}, tenaga naik ${def.boost} detik.`, 'good');
+      this.persist();
+    } else this.ui.toast(def.text);
+  }
+
+  // Menyenggol warga: ditegur, dan kalau memakai kendaraan nama baik ikut turun. Tidak ada yang terluka.
+  bumpPerson(a, hard, line) {
+    this.life.crowd.say(a, line, 2.8, 'teriak');
+    this.audio.play('badan', Math.min(1, hard / 8));
+    if (this.player.mode === 'motor' && !this.crew.isMember(a)) this.state.rep = clampRep((this.state.rep ?? 50) - 2);
+  }
+
+  bumpVehicle(v, hard, tipped) {
+    this.audio.play('besi', Math.min(1, hard / 9));
+    if (tipped) this.ui.toast(v.ownerName ? `${v.spec.name} milik ${v.ownerName} rebah kesenggol.` : `${v.spec.name} yang parkir rebah kesenggol.`);
   }
 
   callMotor() {
@@ -679,23 +757,28 @@ export class Game {
 
     this.animateSpeech(dt, time);
     this.street.update(dt);
+    this.homes.update(dt);
     this.life.crowd.update(dt, {
-      player: pl, hour: this.state.hour, wet: pl.wet, time, busy: this.ui.busy, rough: pl.surface >= 2,
+      player: pl, hour: this.state.hour, wet: pl.wet, rain: pl.rain || 0, time, busy: this.ui.busy, rough: pl.surface >= 2,
       rapport: (id) => this.state.rapport?.[id] || 0,
+      extras: this.homes.taggables(),
     });
     this.rides.update(dt);
+    this.solids.update(dt);
     this.crew.update(dt);
     this.updateRoad(dt);
 
     // Uang receh
     const dummy = this.coinDummy;
     const hands = [p, ...this.crew.points('pemungut')]; // teman pemungut ikut mengumpulkan
+    const grabR = 1.8 * (pl.mods?.pickupRadiusMul ?? 1);
+    const coinVal = pl.mods?.coinValue ?? 500;
     this.coinSpots.forEach((c, i) => {
       const taken = this.coinTaken.has(i);
-      if (!taken && hands.some((q) => Math.abs(c.x - q.x) < 1.8 && Math.abs(c.z - q.z) < 1.8 && Math.abs(c.y - q.y) < 4)) {
+      if (!taken && hands.some((q) => Math.abs(c.x - q.x) < grabR && Math.abs(c.z - q.z) < grabR && Math.abs(c.y - q.y) < 4)) {
         this.coinTaken.add(i);
         this.state.coins.push(i);
-        this.state.money += 500;
+        this.state.money += coinVal;
         this.audio.play('coin');
       }
       dummy.position.set(c.x, c.y, c.z);
@@ -711,11 +794,14 @@ export class Game {
       s.mesh.rotation.y += dt * 1.6;
       s.glow.rotation.x = time * 2;
       if (s.mesh.position.distanceTo(p) < 3 && !this.ui.busy) {
+        const prevBudget = statBudget(this.state);
         s.mesh.visible = false;
         this.state.pantun.push(i);
-        this.state.money += 5000;
+        const prize = Math.round((5000 * (pl.mods?.rewardMul ?? 1)) / 500) * 500;
+        this.state.money += prize;
         this.persist();
         this.audio.play('ok');
+        this.notifyBudgetGain(prevBudget);
         this.ui.dialog([[`Pantun ${this.state.pantun.length}/${PANTUN.length}`, PANTUN[i], 'Pantun']]);
       }
     });
@@ -774,15 +860,9 @@ export class Game {
       this.voice.say(T.ME, line);
       this.ui.toast(`"${line}"`);
     };
-    // Debu tanah merah saat kering, cipratan lumpur saat basah.
+    // Cipratan dan debu roda diurus efek suasana; di sini cuma lumpur yang menempel ke layar.
     this.trail -= dt;
-    if (pl.mode === 'motor' && pl.surface === 3 && Math.abs(pl.speed) > 6 && this.trail <= 0) {
-      this.trail = 0.11;
-      const x = pl.pos.x - Math.sin(pl.heading) * 1.5, z = pl.pos.z - Math.cos(pl.heading) * 1.5;
-      const muddy = pl.wet > 0.35;
-      this.splashes.burst(x, pl.pos.y + 0.1, z, muddy ? 0x6e4023 : 0xc07a4c, muddy ? 0.35 : 0.2);
-      if (muddy && Math.abs(pl.speed) > 8 && Math.random() < 0.05) this.mud.splat(0.25);
-    }
+    if (pl.mode === 'motor' && pl.surface === 3 && pl.wet > 0.35 && Math.abs(pl.speed) > 8 && Math.random() < dt * 0.45) this.mud.splat(0.25);
     // Ban selip di aspal berdecit, di tanah menyemburkan debu atau lumpur.
     if (pl.mode === 'motor' && pl.skid > 0.35 && pl.grounded && this.trail <= 0) {
       this.trail = 0.09;
@@ -865,7 +945,7 @@ export class Game {
       if (pl.tire >= 100) return;
     }
     if (pl.tire >= 100) return this.ui.toast('Ban masih sehat. Tukang tambalnya lagi ngopi.');
-    const fee = this.crew.has('montir') ? 0 : priced(8000, pl.rules.price);
+    const fee = this.crew.has('montir') ? 0 : priced(8000, pl.rules.price * (pl.mods?.repairPriceMul ?? 1));
     if (pl.mode === 'boat') return this.ui.toast('Tukang tambal tidak bisa berenang. Ke daratan dulu.');
     pl.stop();
     const paid = this.state.money >= fee;
@@ -913,9 +993,10 @@ export class Game {
     if (!run) return;
     const q = run.quest, pl = this.player, p = pl.pos;
     if (q.type === 'collect') {
+      const pickR = 2 * (pl.mods?.pickupRadiusMul ?? 1);
       for (const m of [...this.items]) {
         m.rotation.y += dt * 2;
-        if ([p, ...this.crew.points('pemungut')].some((q) => Math.hypot(m.position.x - q.x, m.position.z - q.z) < 2)) {
+        if ([p, ...this.crew.points('pemungut')].some((q) => Math.hypot(m.position.x - q.x, m.position.z - q.z) < pickR)) {
           this.scene.remove(m);
           this.items.splice(this.items.indexOf(m), 1);
           run.progress++;

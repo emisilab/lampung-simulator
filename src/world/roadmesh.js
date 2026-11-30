@@ -1,6 +1,7 @@
 // Pita jalan: jalan lintas utama lebar, jalan provinsi, dan jalan kecil desa beserta bahu dan marka.
 import * as THREE from 'three';
 import { asphaltTexture, dirtTexture } from './textures.js';
+import { surface } from './shading.js';
 import { DIRT, BROKEN } from './roaddamage.js';
 import { rng } from '../core/math.js';
 
@@ -9,8 +10,8 @@ const PIECE = 36;
 
 export function buildRoads(terrain, levels, zones) {
   const rand = rng(4);
-  const asphaltMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: asphaltTexture(), side: THREE.DoubleSide });
-  const dirtMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: dirtTexture(), side: THREE.DoubleSide });
+  const asphaltMat = surface(new THREE.MeshLambertMaterial({ vertexColors: true, map: asphaltTexture(), side: THREE.DoubleSide }), 'aspal');
+  const dirtMat = surface(new THREE.MeshLambertMaterial({ vertexColors: true, map: dirtTexture(), side: THREE.DoubleSide }), 'jalanTanah');
   const meshes = [];
   const color = new THREE.Color();
 

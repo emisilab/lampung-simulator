@@ -5,6 +5,7 @@ import { planDetails, DETAIL_SOLIDS } from './detaildefs.js';
 import { CELL, CHUNK, N } from './terrain.js';
 import { WORLD_HALF, PLACES, ISLANDS } from './geo.js';
 import { groundTexture } from './textures.js';
+import { surface } from './shading.js';
 import { planArea } from './settlement.js';
 
 const TILE = 160; // petak isi dunia
@@ -38,9 +39,10 @@ export class Scenery {
     this.detailRange = 300;
     this.shadows = true;
 
-    this.material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
+    this.material = surface(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }), 'benda');
+    this.leafMaterial = surface(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }), 'daun', { wind: true });
     this.glowMaterial = new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0, polygonOffset: true, polygonOffsetFactor: -1 });
-    this.groundMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, map: groundTexture() });
+    this.groundMaterial = surface(new THREE.MeshLambertMaterial({ vertexColors: true, map: groundTexture() }), 'tanah');
     this.wireMaterial = new THREE.MeshBasicMaterial({ color: 0x23252b });
     this.wireGeo = new THREE.BoxGeometry(0.05, 0.05, 1);
     this.prefabs = {};
@@ -181,7 +183,8 @@ export class Scenery {
     const details = [], casters = [];
     for (const [type, list] of lists) {
       const prefab = this.prefab(type);
-      const variants = [[prefab.body, this.material]];
+      const leafy = type in PLANTS && type !== 'batu';
+      const variants = [[prefab.body, leafy ? this.leafMaterial : this.material]];
       if (prefab.glow) variants.push([prefab.glow, this.glowMaterial]);
       for (const [geo, material] of variants) {
         const mesh = new THREE.InstancedMesh(geo, material, list.length);
@@ -193,9 +196,9 @@ export class Scenery {
           mesh.setMatrixAt(i, dummy.matrix);
         });
         mesh.computeBoundingSphere();
-        mesh.receiveShadow = material === this.material;
+        mesh.receiveShadow = material !== this.glowMaterial;
         if (SMALL.has(type)) details.push(mesh);
-        else if (material === this.material) casters.push(mesh);
+        else if (material !== this.glowMaterial) casters.push(mesh);
         group.add(mesh);
       }
     }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { smooth, rng } from '../core/math.js';
+import { ENV } from './shading.js';
 
 // [jam, langit atas, cakrawala, warna matahari, intensitas matahari, intensitas ambient]
 const KEYS = [
@@ -33,18 +34,53 @@ export class Sky {
     this.hemi = new THREE.HemisphereLight(0xdff3ff, 0x5a6b3a, 1);
     scene.add(this.sun, this.sun.target, this.hemi);
 
+    this.sunDir = new THREE.Vector3(0.3, 0.8, 0.3).normalize();
+    this.skyUniforms = {
+      top: { value: this.top }, horizon: { value: this.horizon }, sunDir: { value: this.sunDir },
+      sunColor: { value: this.sun.color }, uNoise: ENV.uNoise, uTime: ENV.uTime,
+      uCover: { value: 0 }, uNight: { value: 0 },
+    };
+    // Langit digambar di shader: gradasi, cakram dan pendar matahari, bulan, dan dua lapis awan.
     this.dome = new THREE.Mesh(
-      new THREE.SphereGeometry(1200, 24, 12),
+      new THREE.SphereGeometry(1200, 32, 16),
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
         fog: false,
-        uniforms: { top: { value: this.top }, horizon: { value: this.horizon } },
+        uniforms: this.skyUniforms,
         vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader: `uniform vec3 top; uniform vec3 horizon; varying vec3 vP;
-          void main(){ float k = pow(clamp(normalize(vP).y, 0.0, 1.0), 0.55);
-          gl_FragColor = vec4(mix(horizon, top, k), 1.0);
-          #include <colorspace_fragment>
+        fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunColor;
+          uniform sampler2D uNoise; uniform float uTime; uniform float uCover; uniform float uNight; varying vec3 vP;
+          float cloudNoise(vec2 p){
+            return texture2D(uNoise, p).r * 0.56 + texture2D(uNoise, p * 2.7 + 0.37).a * 0.29 + texture2D(uNoise, p * 6.1 + 0.71).g * 0.15;
+          }
+          void main(){
+            vec3 d = normalize(vP);
+            float k = pow(clamp(d.y, 0.0, 1.0), 0.55);
+            vec3 color = mix(horizon, top, k);
+            float toSun = max(dot(d, sunDir), 0.0);
+            float clearSky = 1.0 - uCover * 0.92;
+            // Pendar di sekitar matahari atau bulan, lalu cakramnya.
+            color += sunColor * (pow(toSun, 8.0) * 0.16 + pow(toSun, 90.0) * 0.35) * clearSky * (1.0 - uNight * 0.7);
+            color += sunColor * smoothstep(0.99955, 0.99975, toSun) * mix(6.0, 1.4, uNight) * clearSky;
+            if (d.y > 0.015) {
+              vec2 uv = d.xz / (d.y + 0.16);
+              float base = cloudNoise(uv * 0.115 + vec2(uTime * 0.0021, uTime * 0.0008));
+              float edge = mix(0.66, 0.24, uCover);
+              float body = smoothstep(edge, edge + 0.22, base);
+              // Sisi yang menghadap matahari lebih terang, perut awan lebih gelap.
+              float shade = cloudNoise(uv * 0.115 + vec2(uTime * 0.0021, uTime * 0.0008) + sunDir.xz * 0.012);
+              float lit = clamp(0.62 + (base - shade) * 4.0, 0.0, 1.0);
+              vec3 bright = mix(horizon, vec3(1.0), 0.72 * (1.0 - uNight)) + sunColor * pow(toSun, 6.0) * 0.25;
+              vec3 dull = mix(horizon, top, 0.35) * mix(0.92, 0.58, uCover);
+              vec3 cloud = mix(dull, mix(bright, dull * 1.15, uCover), lit);
+              cloud *= 1.0 - uNight * 0.55;
+              color = mix(color, cloud, body * smoothstep(0.015, 0.2, d.y) * 0.94);
+              float wisp = smoothstep(0.6, 0.85, cloudNoise(uv * vec2(0.05, 0.21) + vec2(uTime * 0.001, 0.4)));
+              color = mix(color, bright * (1.0 - uNight * 0.6), wisp * 0.22 * (1.0 - uCover) * smoothstep(0.05, 0.3, d.y));
+            }
+            gl_FragColor = vec4(color, 1.0);
+            #include <colorspace_fragment>
           }`,
       }),
     );
@@ -62,24 +98,9 @@ export class Sky {
     this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, fog: false }));
     scene.add(this.stars);
 
-    this.clouds = new THREE.Group();
-    const cm = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x555a66, flatShading: true, transparent: true, opacity: 0.92 });
-    const cg = new THREE.IcosahedronGeometry(1, 1);
-    for (let i = 0; i < 60; i++) {
-      const c = new THREE.Group();
-      for (let j = 0; j < 5; j++) {
-        const p = new THREE.Mesh(cg, cm);
-        p.position.set((j - 2) * 9, rand() * 3, rand() * 8 - 4);
-        p.scale.set(8 + rand() * 7, 3 + rand() * 3, 6 + rand() * 5);
-        c.add(p);
-      }
-      c.position.set((rand() - 0.5) * 3000, 230 + rand() * 60, (rand() - 0.5) * 3000);
-      this.clouds.add(c);
-    }
-    scene.add(this.clouds);
   }
 
-  update(hour, focus, dt) {
+  update(hour, focus) {
     let i = 0;
     while (i < KEYS.length - 2 && hour >= KEYS[i + 1][0]) i++;
     const a = KEYS[i], b = KEYS[i + 1];
@@ -96,6 +117,7 @@ export class Sky {
     const up = Math.sin(day);
     const dir = up > 0 ? new THREE.Vector3(Math.cos(day), Math.max(0.25, up), 0.35) : new THREE.Vector3(0.4, 0.8, 0.3);
     dir.normalize();
+    this.sunDir.copy(dir);
     // Bayangan mengikuti pemain, dibulatkan supaya tidak berkedip.
     const fx = Math.round(focus.x / 2) * 2, fz = Math.round(focus.z / 2) * 2;
     this.sun.target.position.set(fx, focus.y, fz);
@@ -105,13 +127,6 @@ export class Sky {
     this.stars.position.copy(this.dome.position);
     this.night = 1 - smooth(5.2, 6.6, hour) * (1 - smooth(17.8, 19.2, hour));
     this.stars.material.opacity = this.night;
-    for (const c of this.clouds.children) {
-      c.position.x += dt * 2.2;
-      // Awan ikut membungkus di sekitar pemain karena dunianya luas.
-      if (c.position.x - focus.x > 1500) c.position.x -= 3000;
-      if (focus.x - c.position.x > 1500) c.position.x += 3000;
-      if (c.position.z - focus.z > 1500) c.position.z -= 3000;
-      if (focus.z - c.position.z > 1500) c.position.z += 3000;
-    }
+    this.skyUniforms.uNight.value = this.night;
   }
 }

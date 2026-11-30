@@ -184,7 +184,7 @@ export class Street {
     const { player: pl, state, audio, ui } = this.game;
     const moved = this.last ? Math.hypot(pl.pos.x - this.last.x, pl.pos.z - this.last.z) : 0;
     this.last = { x: pl.pos.x, z: pl.pos.z };
-    if (pl.mode === 'motor' && moved < 12) this.tank = burn(this.tank, moved, pl.rules.fuelUse * pl.spec.fuel);
+    if (pl.mode === 'motor' && moved < 12) this.tank = burn(this.tank, moved, pl.rules.fuelUse * pl.spec.fuel * (pl.mods?.fuelUseMul ?? 1));
     pl.fuel = pl.spec.fuel ? this.tank : 100; // sepeda tidak butuh bensin
     if (this.tank <= 0 && !this.emptySaid) {
       this.emptySaid = true;
@@ -202,13 +202,13 @@ export class Street {
 
   deal(name) {
     const base = BENSIN[name];
-    return { ...base, price: priced(base.price, this.game.player.rules.price) };
+    return { ...base, price: priced(base.price, this.game.player.rules.price * (this.game.player.mods?.repairPriceMul ?? 1)) };
   }
 
   async refuel(kind) {
-    const { state, ui, audio, persist, player } = this.game;
+    const { state, ui, audio, persist, player, homes } = this.game;
     if (this.tank > 92) return ui.toast('Tangki masih penuh.');
-    const who = kind === 'spbu' ? 'Petugas SPBU' : 'Penjual Bensin';
+    const voice = kind === 'spbu' ? 'Petugas SPBU' : 'Penjual Bensin';
     let deal = this.deal(kind);
     let debt = false;
     if (state.money < deal.price) {
@@ -217,13 +217,22 @@ export class Street {
       debt = true;
     }
     player.stop();
-    this.game.partner = null;
-    await ui.dialog([[who, debt ? S.FUEL_DEBT : pick(kind === 'spbu' ? S.SPBU_LINES : S.ECERAN_LINES)]]);
-    state.money -= deal.price;
-    this.tank = Math.min(100, this.tank + deal.fill);
-    audio.play('coin');
-    ui.toast(deal.price ? `Bensin diisi: -${money(deal.price)} (sekarang ${Math.round(this.tank)}%)` : 'Dapat bensin utangan. Warga memang baik.', 'good');
-    persist();
+    const ctx = homes?.prepareRefuel(kind) || null;
+    const who = ctx?.name || voice;
+    this.game.partner = ctx?.actor?.mesh || null;
+    try {
+      const lines = [];
+      if (ctx?.emergency) lines.push([who, 'Sudah tutup sih, tapi kasihan kalau dorong motor malam-malam. Ini saya bukakan dulu.', ctx.actor.voice]);
+      lines.push([who, debt ? S.FUEL_DEBT : pick(kind === 'spbu' ? S.SPBU_LINES : S.ECERAN_LINES), voice]);
+      await ui.dialog(lines);
+      state.money -= deal.price;
+      this.tank = Math.min(100, this.tank + deal.fill);
+      audio.play('coin');
+      ui.toast(deal.price ? `Bensin diisi: -${money(deal.price)} (sekarang ${Math.round(this.tank)}%)` : 'Dapat bensin utangan. Warga memang baik.', 'good');
+      persist();
+    } finally {
+      homes?.finishRefuel(ctx, kind);
+    }
   }
 
   // Penjual bensin mengantar saat motor mogok jauh dari mana-mana.
@@ -288,7 +297,7 @@ export class Street {
     const { state, ui, player, persist, voice } = this.game;
     this.endChase(null);
     player.stop();
-    const lost = robbery(state.money, player.rules.robShare, player.rules.robMax);
+    const lost = robbery(state.money, player.rules.robShare * (player.mods?.robShareMul ?? 1), player.rules.robMax);
     state.money -= lost;
     persist();
     voice.stop();
@@ -312,7 +321,7 @@ export class Street {
     const p = player.pos;
     const help = this.postNear(75) || this.world.settlement.items.some((i) => i.type !== 'tiang' && i.type !== 'lampu' && i.type !== 'saung' && i.type !== 'pabrik' && Math.hypot(i.x - p.x, i.z - p.z) < 45);
     if (help) return this.endChase('warga');
-    c.hold = 1.4; // pengejar ragu sebentar
+    c.hold = 1.4 * (player.mods?.honkHoldMul ?? 1); // pengejar ragu sebentar
     this.game.ui.toast('Klakson panjang! Mereka ragu sebentar. Terus cari permukiman.');
   }
 
@@ -328,7 +337,7 @@ export class Street {
         && !PLACES.some((t) => Math.hypot(pl.pos.x - t.x, pl.pos.z - t.z) < t.pad + 40);
       if (exposed) {
         this.exposure += dt;
-        if (this.exposure > this.need * pl.rules.begalWait) {
+        if (this.exposure > this.need * pl.rules.begalWait * (pl.mods?.begalWaitMul ?? 1)) {
           this.need = 6 + Math.random() * 14;
           this.startChase();
         }
@@ -569,11 +578,13 @@ export class Street {
     if (pl.mode === 'boat' || this.chase) return [];
     const p = pl.pos;
     const close = (o, r) => Math.hypot(p.x - o.x, p.z - o.z) < r;
-    if (pl.mode === 'motor' && Math.abs(pl.speed) > 4) return [];
-    const stop = this.fuelStops.find((s) => close(s, s.kind === 'spbu' ? 8 : 5));
-    if (stop && pl.spec.fuel && this.tank <= 92) {
-      const deal = this.deal(stop.kind);
-      return [['E', stop.kind === 'spbu' ? `Isi penuh di SPBU (${money(deal.price)})` : `Beli bensin eceran (${money(deal.price)})`, () => this.refuel(stop.kind)]];
+    if (pl.mode === 'motor') {
+      if (Math.abs(pl.speed) > 4) return [];
+      const stop = this.fuelStops.find((s) => close(s, s.kind === 'spbu' ? 8 : 5));
+      if (stop && pl.spec.fuel && this.tank <= 92) {
+        const deal = this.deal(stop.kind);
+        return [['E', stop.kind === 'spbu' ? `Isi penuh di SPBU (${money(deal.price)})` : `Beli bensin eceran (${money(deal.price)})`, () => this.refuel(stop.kind)]];
+      }
     }
     const post = this.postNear(6);
     if (post) return [['E', 'Mampir pos ronda', () => this.visitPost()]];

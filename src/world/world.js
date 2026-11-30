@@ -7,6 +7,7 @@ import { buildRoads } from './roadmesh.js';
 import { PLACES, VILLAGES, DOCKS, place, village, ISLANDS, WORLD_HALF } from './geo.js';
 import { bake, boat, box, cyl, ball, group } from './models.js';
 import * as L from './landmarks.js';
+import { planSigns } from './signs.js';
 import { Potholes } from './potholes.js';
 import { Props } from './props.js';
 import { waveHeight, SEA_LEVEL } from './waves.js';
@@ -174,6 +175,11 @@ export class World {
       this.add(L.gapura(p.name.toUpperCase()), p.x - 4, p.z + p.pad * 0.8, { collide: [[-7.8, 0, 1.1], [7.8, 0, 1.1]], clear: 11 });
     }
 
+    for (const s of planSigns(this.terrain)) {
+      const rows = s.rows.map((r) => [r.name, `± ${Math.max(1, Math.round(r.km))} km`]);
+      this.add(L.roadSign(rows), s.x, s.z, { rot: s.rot, y: s.y, collide: [[-1.2, 0, 0.14], [1.2, 0, 0.14]], clear: 8, baked: false });
+    }
+
     // Asap Anak Krakatau
     const v = ISLANDS[0];
     this.smoke = [];
@@ -206,7 +212,7 @@ export class World {
         if (this.terrain.onRoad(x, z, 8.5) || this.y(x, z) < 1.4 || this.blockers.some((b) => Math.hypot(x - b.x, z - b.z) < b.r + 5)) continue;
         const rot = Math.atan2(p.x - x, p.z - z);
         this.add(L.shop(names[p.id]), x, z, { rot, collide: [[-1.4, -0.3, 2], [1.4, -0.3, 2]], clear: 7 });
-        this.shops.push({ x: x + Math.sin(rot) * 4.4, z: z + Math.cos(rot) * 4.4, name: names[p.id], place: p.id });
+        this.shops.push({ x: x + Math.sin(rot) * 4.4, z: z + Math.cos(rot) * 4.4, bx: x, bz: z, rot, name: names[p.id], place: p.id });
         break;
       }
     }
@@ -292,8 +298,6 @@ export class World {
   }
 
   setWetness(v) {
-    for (const m of this.roadMaterials) m.color.setScalar(1 - v * 0.28);
-    this.scenery.groundMaterial.color.setScalar(1 - v * 0.14);
     this.potholes.setWetness(v);
   }
 

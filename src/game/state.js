@@ -1,6 +1,7 @@
 const KEY = 'lampung-simulator-save-v1';
 
 import { timeName } from './modes.js';
+import { defaultCharacter, normalizeCharacter, MAX_WARDROBE } from './character.js';
 
 // Naikkan bila ukuran dunia berubah: posisi dan koin lama jadi tidak berlaku.
 export const MAP_VERSION = 2;
@@ -14,7 +15,10 @@ export function freshState() {
     fuel: 100,
     rep: 50, // nama baik, 0-100: turun kalau merampas, naik kalau meminjam dan menolong
     rapport: {}, // seberapa akrab dengan tiap warga: { idWarga: jumlah ngobrol }
+    homes: {}, // keakraban dengan rumah/bengkel: { idBangunan: { r, water? } }
     crew: [], // id warga yang sedang jadi teman jalan
+    character: defaultCharacter(),
+    wardrobe: [], // hingga 3 slot gaya & atribut tersimpan
     map: MAP_VERSION,
     settings: { music: true, sfx: true, voice: true, autoNext: true, quality: 'tinggi', level: 'menengah', season: 'pancaroba', time: 'berjalan', weather: 'otomatis', begal: true },
   };
@@ -27,6 +31,12 @@ export function load(storage = globalThis.localStorage) {
     const base = freshState();
     const data = JSON.parse(raw);
     const state = { ...base, ...data, settings: { ...base.settings, ...data.settings } };
+    state.homes ||= {};
+    state.character = normalizeCharacter(data.character, state);
+    state.hat = state.character.look.hat;
+    state.wardrobe = Array.isArray(data.wardrobe)
+      ? data.wardrobe.slice(0, MAX_WARDROBE).map((slot) => (slot ? { label: String(slot.label || 'Gaya').slice(0, 18), character: normalizeCharacter(slot.character, state) } : null))
+      : [];
     // Pengaturan versi lama.
     const old = data.settings || {};
     if (old.road === 'santai' && !old.level) state.settings.level = 'pemula';

@@ -184,6 +184,14 @@ export class Splashes {
   constructor(scene) {
     this.scene = scene;
     this.live = [];
+    // Titik bulat berpinggiran lembut supaya butirannya tidak kotak.
+    const size = 32, data = new Uint8Array(size * size * 4);
+    for (let i = 0; i < size * size; i++) {
+      const d = Math.hypot((i % size) - 15.5, Math.floor(i / size) - 15.5) / 15.5;
+      data.set([255, 255, 255, Math.round(255 * Math.max(0, Math.min(1, (1 - d) * 2.2)))], i * 4);
+    }
+    this.dot = new THREE.DataTexture(data, size, size);
+    this.dot.needsUpdate = true;
   }
   burst(x, y, z, color, power) {
     const n = 26, pos = new Float32Array(n * 3), vel = [];
@@ -194,7 +202,7 @@ export class Splashes {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const points = new THREE.Points(geo, new THREE.PointsMaterial({ color, size: 0.28, transparent: true }));
+    const points = new THREE.Points(geo, new THREE.PointsMaterial({ color, size: 0.2, transparent: true, map: this.dot, alphaTest: 0.05, depthWrite: false }));
     points.frustumCulled = false;
     this.scene.add(points);
     this.live.push({ points, vel, life: 0.7 });

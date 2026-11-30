@@ -116,6 +116,8 @@ export function crowdPlan(rand, placeId, count = placeCount(placeId)) {
   return out;
 }
 
+// Langkah kaki mengikuti usia dan kebiasaan: sesepuh pelan, anak-anak lincah.
+const PACE = { sesepuh: 0.7, anak: 1.18, pelajar: 1.08, pemuda: 1.12, petani: 1.02, nelayan: 1.02, ibu: 0.95, pedagang: 0.95, guru: 0.95 };
 const HOBBIES = ['memancing', 'main catur', 'memelihara burung', 'membaca koran bekas', 'nonton bola', 'menanam bunga', 'bersepeda pagi', 'main layangan', 'memasak', 'bermain gitar'];
 const WORRIES = ['harga cabai', 'jalan berlubang', 'listrik padam', 'sinyal ponsel', 'hujan yang tak turun', 'anak-anak sekolah', 'harga pupuk', 'banjir kecil'];
 
@@ -134,6 +136,7 @@ export function makeProfile(rand, archId, placeId, n, taken = new Set()) {
   return {
     id: `${placeId}-${n}`, arch: archId, name, title: a.title, voice: a.voice, role: a.role, place: placeId, look,
     traits: { sociable: 0.25 + rand() * 0.75, brave: rand(), honest: 0.35 + rand() * 0.65, chatty: rand() },
+    pace: PACE[archId] || 1, mass: Math.round(62 * look.scale ** 3),
     hobby: pick(rand, HOBBIES), worry: pick(rand, WORRIES), age: a.kid ? 8 + Math.floor(rand() * 9) : a.elder ? 62 + Math.floor(rand() * 20) : 22 + Math.floor(rand() * 38),
   };
 }

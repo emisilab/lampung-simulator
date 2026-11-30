@@ -2,15 +2,18 @@
 // mengobrol dengan warga lain, dan bisa diajak jadi teman jalan.
 // Aturan keputusannya ada di game/npc-rules.js; berkas ini hanya menggerakkan dan menggambar.
 import * as THREE from 'three';
-import { person, animatePerson, sit } from '../world/models.js';
+import { person, animatePerson, sit, umbrella } from '../world/models.js';
 import { PLACES } from '../world/geo.js';
 import { rng, angleDamp, clamp } from '../core/math.js';
 import { crowdPlan, makeProfile, effectiveActivity, ambientLine, pickExchange, tagName, ARCHETYPES } from '../game/npc-rules.js';
+import { usesUmbrella } from '../world/fxrules.js';
+import { localTopics } from '../game/local-rules.js';
 
 const HOME_TYPES = ['tembok1', 'tembok2', 'tembok3', 'panggung1', 'panggung2', 'bali', 'ruko'];
 const COVER_TYPES = ['warung', 'saung', 'poskamling', 'masjid', 'sekolah', 'bengkel', 'ruko'];
 const SEE = 330; // di luar jarak ini warga dibekukan
-const DRAW = 150; // di luar jarak ini warga tidak digambar (hemat tenaga grafis)
+const DRAW = 150;
+const UMBRELLAS = [0xb8231a, 0x1f5c8a, 0x2e2e36, 0x1f7a4a, 0xd9a520, 0x7a2f6b]; // di luar jarak ini warga tidak digambar (hemat tenaga grafis)
 const NEAR = 120; // di dalam jarak ini warga bertabrakan dengan bangunan
 const SOCIAL = new Set(['social', 'errand', 'wander', 'rest', 'work', 'eat', 'guard']);
 const ROAM = { wander: 1.6, play: 3.4, social: 0.9, errand: 1.9, rest: 0, eat: 0, work: 0, school: 0.5, guard: 0, shelter: 0, sleep: 1.4 };
@@ -132,6 +135,18 @@ export class Crowd {
     return a;
   }
 
+  // Payung dibuka saat hujan; dibuat hanya ketika pertama kali dibutuhkan.
+  shade(a, rain) {
+    const open = !a.ride && a.mesh.visible && !a.sitting && usesUmbrella(a.p.arch, a.crew ? 'wander' : a.act, rain);
+    if (open && !a.umbrella) {
+      a.umbrella = umbrella(UMBRELLAS[(a.id.length + a.p.name.length) % UMBRELLAS.length]);
+      a.mesh.add(a.umbrella);
+    }
+    if (a.umbrella) a.umbrella.visible = open;
+    // Tangan kanan terangkat memegang gagang.
+    if (open) a.mesh.userData.arms[1].rotation.set(-1.35, 0, 0);
+  }
+
   byId(id) {
     return this.agents.find((a) => a.id === id) || this.temps.find((a) => a.id === id) || null;
   }
@@ -168,26 +183,29 @@ export class Crowd {
   }
 
   showTag(a) {
-    const rap = this.rapport?.(a.id) || 0;
-    const text = a.temp ? a.p.name : tagName(a.p, rap);
-    if (text !== this.tagText) {
-      this.tagText = text;
+    const rap = a.id ? this.rapport?.(a.id) || 0 : 0;
+    const text = a.tag || (a.temp ? a.p.name : tagName(a.p, rap));
+    const warm = a.tag ? !!a.tagWarm : rap >= 5;
+    const sig = `${text}|${warm ? 1 : 0}`;
+    if (sig !== this.tagText) {
+      this.tagText = sig;
       const g = this.tagCanvas.getContext('2d');
       g.clearRect(0, 0, 384, 72);
       g.fillStyle = 'rgba(36,20,15,0.82)';
       g.beginPath();
       g.roundRect(2, 6, 380, 60, 16);
       g.fill();
-      g.fillStyle = rap >= 5 ? '#ffd86b' : '#fff1d0';
-      g.font = '700 34px "Avenir Next", "Helvetica Neue", sans-serif';
+      g.fillStyle = warm ? '#ffd86b' : '#fff1d0';
+      g.font = '700 32px "Avenir Next", "Helvetica Neue", sans-serif';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.fillText(text, 192, 38);
+      g.fillText(text, 192, 38, 360);
       this.tagTex.needsUpdate = true;
     }
     const m = a.mesh;
     this.tag.visible = true;
-    this.tag.position.set(m.position.x, m.position.y + 1.78 * a.p.look.scale + 0.22, m.position.z);
+    const scale = a.p?.look?.scale || 1;
+    this.tag.position.set(m.position.x, m.position.y + 1.78 * scale + 0.22, m.position.z);
   }
 
   // Gelembung ucapan. Teks panjang dipotong jadi dua baris.
@@ -261,7 +279,7 @@ export class Crowd {
     const dx = tx - m.position.x, dz = tz - m.position.z, d = Math.hypot(dx, dz);
     if (d < 0.06) return 0;
     a.yaw = Math.atan2(dx, dz);
-    const s = Math.min(speed, d / dt);
+    const s = Math.min(speed * (a.p.pace || 1), d / dt);
     const px = m.position.x, pz = m.position.z;
     m.position.x += (dx / d) * s * dt;
     m.position.z += (dz / d) * s * dt;
@@ -439,7 +457,10 @@ export class Crowd {
     // Sesekali menggumam sendiri.
     if (a.timer > 2 && !a.bubble && this.rand() < dt * 0.04 * (0.4 + a.p.traits.chatty)) {
       const near = dist(m.position, this.player.pos) < 22;
-      if (near) this.say(a, ambientLine(this.rand, a.p.arch, a.act === 'sleep' ? 'night' : a.act), 3);
+      if (near) {
+        const local = a.act !== 'sleep' && this.rand() < 0.25 ? localTopics(a.p.place, a.p.arch).filter((t) => t.length < 75) : [];
+        this.say(a, local.length ? local[Math.floor(this.rand() * local.length)] : ambientLine(this.rand, a.p.arch, a.act === 'sleep' ? 'night' : a.act), 3);
+      }
     }
     void solid;
   }
@@ -677,6 +698,7 @@ export class Crowd {
         // Muncul lagi begitu pemain mendekat; yang jauh atau sedang tidur tidak digambar.
         if (!a.ride) a.mesh.visible = !a.hidden && dist(a.mesh.position, pl.pos) < DRAW;
       }
+      this.shade(a, ctx.rain || 0);
       this.react(a, dt, ctx);
       if (a.mesh.visible && !a.ride && !a.hidden) {
         const d = dist(a.mesh.position, pl.pos);
@@ -691,6 +713,13 @@ export class Crowd {
         this.temps.splice(this.temps.indexOf(a), 1);
         const i = this.agents.indexOf(a);
         if (i >= 0) this.agents.splice(i, 1);
+      }
+    }
+    if (ctx.extras) {
+      for (const a of ctx.extras) {
+        if (!a.mesh?.visible) continue;
+        const d = dist(a.mesh.position, pl.pos);
+        if (d < tagD) { tagD = d; tagFor = a; }
       }
     }
     this.updateChats(dt);

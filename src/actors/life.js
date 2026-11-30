@@ -5,7 +5,8 @@ import { buildVehicle } from '../world/vehicles.js';
 import { Crowd } from './crowd.js';
 import { PLACES, place } from '../world/geo.js';
 import { rng, angleDamp } from '../core/math.js';
-import { collide } from '../core/physics.js';
+import { collide, bodyContact, hullOffsets } from '../core/physics.js';
+import { VEHICLES } from '../core/vehicles.js';
 import { TRAFFIC_QUIPS } from '../game/content.js';
 
 // Berat kendaraan dalam kilogram, dipakai saat tabrakan.
@@ -182,19 +183,24 @@ export class Life {
       const reach = t.heavy ? 6 : 3.4;
       const blocked = Math.hypot(p.x - (x + dx * reach), p.z - (z + dz * reach)) < 2.4 && player.mode !== 'boat';
       const advance = blocked || t.stun > 0 ? 0 : t.speed * (t.slow || 1);
+      t.moving = advance;
       // Tumbukan berdasarkan massa: badan kendaraan dianggap kapsul sepanjang badannya.
       if (player.mode !== 'boat' && Math.abs(p.x - x) < 7 && Math.abs(p.z - z) < 7) {
-        const half = t.heavy ? 2.9 : t.isBike ? 0.55 : 1.15, width = t.heavy ? 1.15 : t.isBike ? 0.35 : 0.8;
-        const along = Math.max(-half, Math.min(half, (p.x - x) * dx + (p.z - z) * dz));
-        const ox = p.x - x - dx * along, oz = p.z - z - dz * along, gap = Math.hypot(ox, oz);
-        const min = width + (player.mode === 'motor' ? 0.45 : 0.32);
-        if (gap < min && gap > 0.01) {
-          const nx = ox / gap, nz = oz / gap;
+        const size = VEHICLES[t.kind], yaw = Math.atan2(dx, dz);
+        const radius = player.mode === 'motor' ? player.spec.radius : 0.32;
+        const sin = Math.sin(player.heading), cos = Math.cos(player.heading);
+        let touch = null;
+        for (const offset of hullOffsets(player.mode === 'motor' ? player.spec.halfL : 0, radius)) {
+          const hit = bodyContact(p.x + sin * offset, p.z + cos * offset, radius, { x, z, yaw, halfL: size.halfL, halfW: size.halfW });
+          if (hit && (!touch || hit.depth > touch.depth)) touch = hit;
+        }
+        if (touch) {
+          const { nx, nz, depth } = touch;
           const mine = player.velocity(), theirs = { x: dx * advance, z: dz * advance };
           const weight = WEIGHT[t.kind];
-          const hard = collide(mine, theirs, nx, nz, player.mode === 'motor' ? WEIGHT.motor : 65, weight, 0.22, 0.2);
-          p.x += nx * (min - gap);
-          p.z += nz * (min - gap);
+          const hard = collide(mine, theirs, nx, nz, player.mode === 'motor' ? player.spec.mass : 65, weight, 0.22, 0.2);
+          p.x += nx * depth;
+          p.z += nz * depth;
           if (hard > 0) {
             player.setVelocity(mine);
             // Yang ringan ikut terdorong dari lajurnya.

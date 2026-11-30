@@ -64,6 +64,7 @@ export class Fleet {
     v.mesh.rotation.set(0, yaw, 0);
     v.mesh.visible = true;
     v.parked = true;
+    v.tipped = v.shoveV = null;
     if (!v.mesh.parent) this.scene.add(v.mesh);
     if (!this.parked.includes(v)) this.parked.push(v);
   }

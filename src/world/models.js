@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { surface } from './shading.js';
 
 const matCache = new Map();
 export function mat(color, extra) {
   const key = color + JSON.stringify(extra || {});
-  if (!matCache.has(key)) matCache.set(key, new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra }));
+  if (!matCache.has(key)) matCache.set(key, surface(new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra }), 'badan'));
   return matCache.get(key);
 }
 
@@ -36,7 +37,7 @@ export const group = (...children) => {
 };
 
 // Gabungkan mesh jadi satu geometri berwarna per-vertex: satu draw call per benda.
-const baked = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+const baked = surface(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), 'badan');
 
 function mergeColored(meshes, inverse) {
   const list = meshes.map((o) => {
@@ -80,40 +81,477 @@ export function flatten(node) {
 // Satuan dunia = meter. Orang dewasa sekitar 1,7 m; model dasar digambar lalu diskalakan.
 export const HUMAN = 0.68;
 
+const BUILD_DIMS = {
+  ramping: [0.88, 0.9],
+  sedang: [1, 1],
+  tegap: [1.13, 1.07],
+  gempal: [1.24, 1.18],
+};
+
 // ---------- Karakter ----------
-export function person({ shirt = 0xd9412f, pants = 0x2f3b52, skin = 0xc98e62, hat = null, hair = 0x1c1512, sarong = null, scale = 1 } = {}) {
+export function person({
+  shirt = 0xd9412f,
+  accent = 0xf2b928,
+  pants = 0x2f3b52,
+  skin = 0xc98e62,
+  hat = null,
+  hatColor = null,
+  hair = 0x1c1512,
+  hairStyle = 'pendek',
+  facialHair = 'tanpa',
+  eyewear = 'tanpa',
+  outfitStyle = 'kaos',
+  sarong = null,
+  sarongStyle = null,
+  shoes = 0x33261d,
+  back = 'tanpa',
+  backColor = 0x5e3c24,
+  neck = 'tanpa',
+  build = 'sedang',
+  scale = 1,
+} = {}) {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
-  const limb = (x, y, w, h, color, tip) => {
+  const [bw, bd] = BUILD_DIMS[build] || BUILD_DIMS.sedang;
+  const tw = 0.78 * bw;
+  const td = 0.44 * bd;
+  const legW = 0.28 * (0.55 + 0.45 * bw);
+  const legX = 0.2 * Math.max(0.95, Math.min(1.12, bw));
+  const armW = 0.2 * (0.65 + 0.35 * bw);
+  const armX = tw / 2 + armW / 2 + 0.03;
+
+  const limb = (x, y, w, h, color, tip, cuff = null) => {
     const pivot = new THREE.Group();
     pivot.position.set(x, y, 0);
     pivot.add(box(w, h, w, color, 0, -h / 2, 0), box(w * 1.05, 0.16, w * 1.2, tip, 0, -h - 0.04, 0.03));
+    if (cuff != null) pivot.add(box(w * 1.08, 0.1, w * 1.08, cuff, 0, -h + 0.08, 0));
     body.add(pivot);
     return pivot;
   };
-  const legs = [limb(-0.2, 0.9, 0.28, 0.78, pants, 0x33261d), limb(0.2, 0.9, 0.28, 0.78, pants, 0x33261d)];
-  const arms = [limb(-0.52, 1.72, 0.2, 0.66, shirt, skin), limb(0.52, 1.72, 0.2, 0.66, shirt, skin)];
-  body.add(box(0.78, 0.9, 0.44, shirt, 0, 1.34, 0));
-  if (sarong) body.add(box(0.82, 0.52, 0.5, sarong, 0, 0.82, 0), box(0.84, 0.08, 0.52, 0xd9a520, 0, 0.72, 0));
+
+  const sleeveColor = outfitStyle === 'rompi' ? accent : shirt;
+  const sleeveCuff = ['tapis', 'jaket', 'jersey', 'kebaya'].includes(outfitStyle) ? accent : null;
+  const legs = [limb(-legX, 0.9, legW, 0.78, pants, shoes), limb(legX, 0.9, legW, 0.78, pants, shoes)];
+  const arms = [limb(-armX, 1.72, armW, 0.66, sleeveColor, skin, sleeveCuff), limb(armX, 1.72, armW, 0.66, sleeveColor, skin, sleeveCuff)];
+
+  // Pakaian atas (torso)
+  if (outfitStyle === 'jaket') {
+    body.add(
+      box(tw * 0.44, 0.88, td * 0.96, accent, 0, 1.34, 0.02),
+      box(tw * 0.34, 0.9, td + 0.03, shirt, -tw * 0.34, 1.34, 0),
+      box(tw * 0.34, 0.9, td + 0.03, shirt, tw * 0.34, 1.34, 0),
+      box(tw, 0.9, td * 0.56, shirt, 0, 1.34, -td * 0.24),
+      box(tw * 0.72, 0.14, td * 0.9, shirt, 0, 1.81, -0.02),
+      box(0.18, 0.16, 0.05, accent, -tw * 0.3, 1.12, td / 2 + 0.02),
+      box(0.18, 0.16, 0.05, accent, tw * 0.3, 1.12, td / 2 + 0.02),
+    );
+  } else if (outfitStyle === 'rompi') {
+    body.add(
+      box(tw * 0.96, 0.88, td * 0.96, accent, 0, 1.34, 0),
+      box(tw + 0.04, 0.84, td * 0.58, shirt, 0, 1.32, -td * 0.24),
+      box(tw * 0.36, 0.84, td + 0.04, shirt, -tw * 0.33, 1.32, 0),
+      box(tw * 0.36, 0.84, td + 0.04, shirt, tw * 0.33, 1.32, 0),
+      box(0.18, 0.14, 0.05, accent, -tw * 0.3, 1.44, td / 2 + 0.03),
+      box(0.18, 0.14, 0.05, accent, tw * 0.3, 1.44, td / 2 + 0.03),
+    );
+  } else {
+    body.add(box(tw, 0.9, td, shirt, 0, 1.34, 0));
+    if (outfitStyle === 'tapis') {
+      body.add(
+        box(tw + 0.04, 0.09, td + 0.04, accent, 0, 1.58, 0),
+        box(tw + 0.04, 0.09, td + 0.04, accent, 0, 0.96, 0),
+        box(0.16, 0.86, td + 0.05, accent, 0, 1.34, 0),
+        box(0.36, 0.1, 0.36, accent, 0, 1.81, 0),
+      );
+    } else if (outfitStyle === 'batik') {
+      body.add(
+        box(tw + 0.03, 0.14, td + 0.03, accent, 0, 1.48, 0),
+        box(tw + 0.03, 0.08, td + 0.03, accent, 0, 1.24, 0),
+        box(tw + 0.03, 0.1, td + 0.03, accent, 0, 0.98, 0),
+        box(0.24, 0.22, td + 0.05, shirt, 0, 1.48, 0),
+        box(0.12, 0.12, td + 0.06, accent, 0, 1.48, 0),
+      );
+    } else if (outfitStyle === 'hoodie') {
+      body.add(
+        box(tw * 0.62, 0.24, 0.08, accent, 0, 1.08, td / 2 + 0.02),
+        box(0.04, 0.28, 0.04, accent, -0.1, 1.62, td / 2 + 0.03),
+        box(0.04, 0.28, 0.04, accent, 0.1, 1.62, td / 2 + 0.03),
+        box(0.54, 0.24, 0.24, shirt, 0, 1.8, -td / 2 - 0.06),
+      );
+    } else if (outfitStyle === 'jersey') {
+      body.add(
+        box(tw + 0.03, 0.16, td + 0.03, accent, 0, 1.46, 0),
+        box(0.12, 0.88, td + 0.03, accent, -tw * 0.44, 1.34, 0),
+        box(0.12, 0.88, td + 0.03, accent, tw * 0.44, 1.34, 0),
+        box(0.26, 0.08, 0.06, accent, 0, 1.76, td / 2 + 0.01),
+      );
+    } else if (outfitStyle === 'kemeja') {
+      body.add(
+        box(tw * 0.6, 0.1, td + 0.04, shirt, 0, 1.79, 0.01),
+        box(0.1, 0.84, 0.04, accent, 0, 1.33, td / 2 + 0.015),
+        box(0.05, 0.05, 0.05, 0x24140f, 0, 1.6, td / 2 + 0.02),
+        box(0.05, 0.05, 0.05, 0x24140f, 0, 1.38, td / 2 + 0.02),
+        box(0.05, 0.05, 0.05, 0x24140f, 0, 1.16, td / 2 + 0.02),
+        box(0.18, 0.18, 0.04, accent, tw * 0.25, 1.48, td / 2 + 0.015),
+      );
+    } else if (outfitStyle === 'kebaya') {
+      body.add(
+        box(tw + 0.04, 0.24, td + 0.04, shirt, 0, 0.88, 0),
+        box(0.14, 0.78, 0.05, accent, 0, 1.34, td / 2 + 0.01),
+        box(0.12, 0.12, 0.06, 0xffd23f, 0, 1.56, td / 2 + 0.03),
+        box(0.09, 0.09, 0.06, 0xffd23f, 0, 1.38, td / 2 + 0.03),
+        box(0.09, 0.09, 0.06, 0xffd23f, 0, 1.2, td / 2 + 0.03),
+      );
+    } else if (outfitStyle === 'kemeja') {
+      body.add(
+        box(tw * 0.56, 0.1, td + 0.04, shirt, 0, 1.78, 0.01),
+        box(0.1, 0.84, 0.03, accent, 0, 1.33, td / 2 + 0.014),
+        box(0.045, 0.045, 0.04, 0x24140f, 0, 1.6, td / 2 + 0.022),
+        box(0.045, 0.045, 0.04, 0x24140f, 0, 1.38, td / 2 + 0.022),
+        box(0.045, 0.045, 0.04, 0x24140f, 0, 1.16, td / 2 + 0.022),
+        box(0.17, 0.17, 0.03, accent, tw * 0.24, 1.48, td / 2 + 0.014),
+      );
+    }
+  }
+
+  // Kain pinggang / sarung / sabuk
+  const waistMode = sarongStyle || (sarong ? 'tapis' : 'tanpa');
+  if (waistMode === 'tapis' && sarong) {
+    body.add(
+      box(tw + 0.06, 0.52, td + 0.08, sarong, 0, 0.82, 0),
+      box(tw + 0.08, 0.08, td + 0.1, 0xd9a520, 0, 0.72, 0),
+      box(tw + 0.08, 0.05, td + 0.1, 0xffd23f, 0, 0.61, 0),
+    );
+  } else if (waistMode === 'sarung' && sarong) {
+    body.add(
+      box(tw + 0.06, 0.56, td + 0.08, sarong, 0, 0.8, 0),
+      box(tw + 0.08, 0.06, td + 0.1, accent, 0, 0.9, 0),
+      box(tw + 0.08, 0.06, td + 0.1, accent, 0, 0.66, 0),
+      box(0.08, 0.56, td + 0.1, accent, -tw * 0.24, 0.8, 0),
+      box(0.08, 0.56, td + 0.1, accent, tw * 0.24, 0.8, 0),
+    );
+  } else if (waistMode === 'sabuk') {
+    const beltColor = sarong || 0x4a3525;
+    body.add(
+      box(tw + 0.06, 0.12, td + 0.07, beltColor, 0, 0.92, 0),
+      box(0.18, 0.14, 0.06, 0xf2b928, 0, 0.92, td / 2 + 0.04),
+      box(0.16, 0.18, 0.14, beltColor, tw / 2 + 0.04, 0.88, 0.06),
+    );
+  }
+
+  // Aksesoris punggung & bahu
+  if (back === 'ransel') {
+    body.add(
+      box(0.54, 0.64, 0.28, backColor, 0, 1.38, -td / 2 - 0.15),
+      box(0.56, 0.16, 0.3, accent, 0, 1.66, -td / 2 - 0.15),
+      box(0.38, 0.24, 0.1, accent, 0, 1.24, -td / 2 - 0.3),
+      cyl(0.1, 0.1, 0.52, 0xd8c39a, 0, 1.8, -td / 2 - 0.15, 8),
+      box(0.08, 0.72, td + 0.08, backColor, -tw * 0.32, 1.42, 0),
+      box(0.08, 0.72, td + 0.08, backColor, tw * 0.32, 1.42, 0),
+    );
+    body.children[body.children.length - 3].rotation.z = Math.PI / 2;
+  } else if (back === 'selempang') {
+    const strap = box(0.1, 1.06, td + 0.08, backColor, 0, 1.34, 0);
+    strap.rotation.z = -0.58;
+    body.add(
+      strap,
+      box(0.36, 0.32, 0.18, backColor, -tw * 0.26, 1.08, -td / 2 - 0.1),
+      box(0.38, 0.1, 0.2, accent, -tw * 0.26, 1.2, -td / 2 - 0.1),
+    );
+  } else if (back === 'selendang') {
+    const sash = box(0.16, 1.12, td + 0.09, backColor, 0, 1.36, 0);
+    sash.rotation.z = 0.55;
+    const trim = box(0.06, 1.14, td + 0.11, 0xf2b928, 0, 1.36, 0);
+    trim.rotation.z = 0.55;
+    body.add(sash, trim);
+  } else if (back === 'gitar') {
+    const gtr = new THREE.Group();
+    gtr.position.set(0.02, 1.42, -td / 2 - 0.1);
+    gtr.rotation.z = -0.45;
+    gtr.add(
+      cyl(0.28, 0.28, 0.12, backColor, 0, -0.22, 0, 10),
+      cyl(0.22, 0.22, 0.12, backColor, 0, 0.05, 0, 10),
+      cyl(0.09, 0.09, 0.14, 0x24140f, 0, -0.06, -0.01, 8),
+      box(0.1, 0.72, 0.06, 0x4a2e1a, 0, 0.48, 0),
+      box(0.16, 0.2, 0.07, 0x2d1b10, 0, 0.9, 0),
+    );
+    gtr.children[0].rotation.x = Math.PI / 2;
+    gtr.children[1].rotation.x = Math.PI / 2;
+    gtr.children[2].rotation.x = Math.PI / 2;
+    gtr.updateMatrixWorld(true);
+    body.add(bake(gtr));
+  } else if (back === 'papan') {
+    const board = new THREE.Group();
+    board.position.set(0, 1.42, -td / 2 - 0.09);
+    board.rotation.z = -0.32;
+    board.add(
+      box(0.38, 1.24, 0.07, backColor, 0, 0, 0),
+      cone(0.21, 0.36, backColor, 0, 0.8, 0, 4),
+      box(0.08, 1.36, 0.085, accent, 0, 0.04, 0),
+    );
+    board.children[1].scale.set(1, 1, 0.28);
+    board.updateMatrixWorld(true);
+    body.add(bake(board));
+  } else if (back === 'jubah') {
+    const tail1 = box(0.22, 0.78, 0.06, backColor, -0.1, 1.42, -td / 2 - 0.1);
+    tail1.rotation.x = 0.2;
+    const tail2 = box(0.18, 0.64, 0.06, accent, 0.12, 1.48, -td / 2 - 0.12);
+    tail2.rotation.x = 0.28;
+    body.add(box(0.6, 0.16, 0.56, backColor, 0, 1.81, 0), tail1, tail2);
+  } else if (back === 'keranjang') {
+    body.add(
+      cyl(0.29, 0.21, 0.62, backColor, 0, 1.38, -td / 2 - 0.22, 8),
+      cyl(0.3, 0.3, 0.06, accent, 0, 1.66, -td / 2 - 0.22, 8),
+      cyl(0.26, 0.26, 0.05, 0x5c3d24, 0, 1.34, -td / 2 - 0.22, 8),
+      ball(0.11, 0xb8231a, -0.08, 1.72, -td / 2 - 0.2, 0),
+      ball(0.11, 0xd63626, 0.09, 1.73, -td / 2 - 0.24, 0),
+      ball(0.1, 0x9c1c16, 0, 1.74, -td / 2 - 0.16, 0),
+      box(0.07, 0.64, td + 0.06, 0x5c3d24, -tw * 0.28, 1.42, 0),
+      box(0.07, 0.64, td + 0.06, 0x5c3d24, tw * 0.28, 1.42, 0),
+    );
+  }
+
+  // Aksesoris leher / dada
+  if (neck === 'syal') {
+    body.add(
+      box(tw * 0.72, 0.14, td + 0.12, accent, 0, 1.79, 0.01),
+      box(0.16, 0.42, 0.06, accent, -tw * 0.2, 1.54, td / 2 + 0.04),
+    );
+  } else if (neck === 'kamera') {
+    const lens = cyl(0.065, 0.065, 0.09, 0x454952, 0, 1.39, td / 2 + 0.14, 8);
+    lens.rotation.x = Math.PI / 2;
+    body.add(
+      box(0.04, 0.34, 0.03, 0x1e2026, -0.14, 1.62, td / 2 + 0.022),
+      box(0.04, 0.34, 0.03, 0x1e2026, 0.14, 1.62, td / 2 + 0.022),
+      box(0.28, 0.18, 0.11, 0x22242a, 0, 1.4, td / 2 + 0.06),
+      box(0.1, 0.05, 0.09, 0xb8bcc2, 0, 1.51, td / 2 + 0.06),
+      lens,
+    );
+  } else if (neck === 'kalung') {
+    body.add(
+      box(0.32, 0.05, 0.04, 0xf2b928, 0, 1.72, td / 2 + 0.022),
+      box(0.12, 0.12, 0.05, 0xffd23f, 0, 1.62, td / 2 + 0.028),
+    );
+  } else if (back === 'keranjang') {
+    body.add(
+      cyl(0.29, 0.21, 0.62, backColor, 0, 1.38, -td / 2 - 0.22, 8),
+      cyl(0.3, 0.3, 0.06, 0x7d572a, 0, 1.66, -td / 2 - 0.22, 8),
+      cyl(0.26, 0.26, 0.05, 0x7d572a, 0, 1.34, -td / 2 - 0.22, 8),
+      ball(0.11, 0xb8231a, -0.08, 1.72, -td / 2 - 0.2, 0),
+      ball(0.11, 0xd63626, 0.09, 1.73, -td / 2 - 0.24, 0),
+      ball(0.1, 0x9c1c16, 0, 1.74, -td / 2 - 0.16, 0),
+      box(0.07, 0.64, td + 0.06, 0x7d572a, -tw * 0.28, 1.44, 0),
+      box(0.07, 0.64, td + 0.06, 0x7d572a, tw * 0.28, 1.44, 0),
+    );
+  }
+
+  // Aksesoris leher & dada
+  if (neck === 'syal') {
+    body.add(
+      box(tw * 0.72, 0.14, td + 0.12, accent, 0, 1.79, 0.01),
+      box(0.16, 0.42, 0.06, accent, -tw * 0.2, 1.54, td / 2 + 0.04),
+    );
+  } else if (neck === 'kamera') {
+    const lens = cyl(0.065, 0.065, 0.09, 0x454952, 0, 1.39, td / 2 + 0.14, 8);
+    lens.rotation.x = Math.PI / 2;
+    body.add(
+      box(0.04, 0.34, 0.03, 0x1e2026, -0.14, 1.62, td / 2 + 0.022),
+      box(0.04, 0.34, 0.03, 0x1e2026, 0.14, 1.62, td / 2 + 0.022),
+      box(0.28, 0.18, 0.11, 0x22242a, 0, 1.4, td / 2 + 0.06),
+      box(0.1, 0.05, 0.09, 0xb8bcc2, 0, 1.51, td / 2 + 0.06),
+      lens,
+    );
+  } else if (neck === 'kalung') {
+    body.add(
+      box(0.32, 0.05, 0.04, 0xf2b928, 0, 1.72, td / 2 + 0.024),
+      box(0.12, 0.12, 0.05, 0xffd23f, 0, 1.62, td / 2 + 0.03),
+    );
+  }
+
+  // Kepala
   const head = new THREE.Group();
   head.position.y = 2.12;
   head.add(
     box(0.56, 0.56, 0.52, skin),
-    box(0.6, 0.2, 0.56, hair, 0, 0.3, -0.01),
-    box(0.6, 0.42, 0.12, hair, 0, 0.08, -0.26),
     box(0.08, 0.08, 0.03, 0x17120f, -0.13, 0.04, 0.27),
     box(0.08, 0.08, 0.03, 0x17120f, 0.13, 0.04, 0.27),
   );
-  if (hat === 'peci') head.add(cyl(0.31, 0.33, 0.26, 0x15151c, 0, 0.5, 0, 10));
-  if (hat === 'caping') head.add(cone(0.82, 0.42, 0xd8b56a, 0, 0.56, 0, 14));
-  if (hat === 'helm') head.add(ball(0.42, 0x2563c9, 0, 0.26, -0.03), box(0.6, 0.06, 0.2, 0x16202e, 0, 0.26, 0.34));
-  if (hat === 'kerudung') head.add(box(0.68, 0.66, 0.4, 0x7a2f6b, 0, 0.06, -0.14), box(0.66, 0.18, 0.62, 0x7a2f6b, 0, 0.34, 0));
+
+  // Rambut (disesuaikan agar tidak menembus helm/kerudung)
+  const fullCover = hat === 'helm' || hat === 'helmRetro' || hat === 'kerudung';
+  if (!fullCover && hairStyle !== 'gundul') {
+    if (hairStyle === 'pendek') {
+      head.add(box(0.6, 0.2, 0.56, hair, 0, 0.3, -0.01), box(0.6, 0.42, 0.12, hair, 0, 0.08, -0.26));
+    } else if (hairStyle === 'belah') {
+      head.add(
+        box(0.38, 0.24, 0.58, hair, -0.11, 0.31, 0.01),
+        box(0.24, 0.16, 0.56, hair, 0.19, 0.28, -0.01),
+        box(0.6, 0.4, 0.12, hair, 0, 0.08, -0.26),
+      );
+    } else if (hairStyle === 'jabrik') {
+      head.add(box(0.6, 0.18, 0.54, hair, 0, 0.28, -0.02), box(0.58, 0.38, 0.12, hair, 0, 0.07, -0.26));
+      if (!hat || hat === 'bandana') {
+        for (const [sx, sy, sz, rx] of [[-0.16, 0.46, 0.08, 0.2], [0, 0.5, 0.12, 0.15], [0.16, 0.46, 0.08, 0.2], [-0.1, 0.45, -0.12, -0.2], [0.1, 0.45, -0.12, -0.2]]) {
+          const sp = cone(0.11, 0.24, hair, sx, sy, sz, 5);
+          sp.rotation.x = rx;
+          head.add(sp);
+        }
+      }
+    } else if (hairStyle === 'panjang') {
+      head.add(
+        box(0.62, 0.2, 0.56, hair, 0, 0.3, -0.01),
+        box(0.64, 0.84, 0.16, hair, 0, -0.14, -0.28),
+        box(0.1, 0.56, 0.2, hair, -0.31, -0.04, -0.04),
+        box(0.1, 0.56, 0.2, hair, 0.31, -0.04, -0.04),
+      );
+    } else if (hairStyle === 'kuncir') {
+      const tail = cyl(0.1, 0.14, 0.52, hair, 0, -0.08, -0.42, 7);
+      tail.rotation.x = 0.35;
+      head.add(
+        box(0.6, 0.2, 0.56, hair, 0, 0.3, -0.01),
+        box(0.6, 0.42, 0.12, hair, 0, 0.08, -0.26),
+        box(0.14, 0.1, 0.12, accent, 0, 0.14, -0.34),
+        tail,
+      );
+    } else if (hairStyle === 'cepol') {
+      head.add(
+        box(0.6, 0.2, 0.56, hair, 0, 0.3, -0.01),
+        box(0.6, 0.42, 0.12, hair, 0, 0.08, -0.26),
+        ball(0.22, hair, 0, 0.24, -0.36, 1),
+        box(0.36, 0.04, 0.04, 0xf2b928, 0, 0.28, -0.38),
+      );
+    } else if (hairStyle === 'kribo') {
+      head.add(
+        ball(0.38, hair, 0, 0.32, -0.04, 1),
+        ball(0.26, hair, -0.26, 0.22, -0.06, 1),
+        ball(0.26, hair, 0.26, 0.22, -0.06, 1),
+        ball(0.28, hair, 0, 0.14, -0.24, 1),
+      );
+    }
+  } else if (fullCover) {
+    head.add(box(0.58, 0.16, 0.54, hair, 0, 0.26, -0.02));
+  }
+
+  // Kumis & jenggot
+  if (facialHair === 'kumis') {
+    head.add(box(0.28, 0.055, 0.05, hair, 0, -0.075, 0.28));
+  } else if (facialHair === 'jenggot') {
+    head.add(box(0.2, 0.14, 0.08, hair, 0, -0.24, 0.24));
+  } else if (facialHair === 'brewok') {
+    head.add(
+      box(0.3, 0.055, 0.05, hair, 0, -0.075, 0.28),
+      box(0.46, 0.16, 0.12, hair, 0, -0.23, 0.22),
+      box(0.1, 0.26, 0.18, hair, -0.26, -0.14, 0.12),
+      box(0.1, 0.26, 0.18, hair, 0.26, -0.14, 0.12),
+    );
+  }
+
+  // Kacamata
+  if (eyewear === 'hitam') {
+    head.add(
+      box(0.18, 0.12, 0.05, 0x151820, -0.14, 0.05, 0.285),
+      box(0.18, 0.12, 0.05, 0x151820, 0.14, 0.05, 0.285),
+      box(0.58, 0.035, 0.04, 0x1e222b, 0, 0.08, 0.285),
+      box(0.04, 0.035, 0.34, 0x1e222b, -0.29, 0.07, 0.12),
+      box(0.04, 0.035, 0.34, 0x1e222b, 0.29, 0.07, 0.12),
+    );
+  } else if (eyewear === 'bulat') {
+    for (const sx of [-0.14, 0.14]) {
+      const frame = cyl(0.095, 0.095, 0.04, 0xd9a520, sx, 0.045, 0.28, 8);
+      frame.rotation.x = Math.PI / 2;
+      const lens = cyl(0.07, 0.07, 0.048, 0xdbeeff, sx, 0.045, 0.282, 8);
+      lens.rotation.x = Math.PI / 2;
+      head.add(frame, lens);
+    }
+    head.add(box(0.12, 0.03, 0.04, 0xd9a520, 0, 0.055, 0.285));
+  } else if (eyewear === 'sport') {
+    head.add(
+      box(0.52, 0.13, 0.06, 0x1c78a8, 0, 0.05, 0.285),
+      box(0.58, 0.04, 0.07, 0x1d2026, 0, 0.11, 0.285),
+      box(0.04, 0.05, 0.32, 0x1d2026, -0.29, 0.08, 0.13),
+      box(0.04, 0.05, 0.32, 0x1d2026, 0.29, 0.08, 0.13),
+    );
+  } else if (eyewear === 'merah') {
+    head.add(
+      box(0.2, 0.13, 0.04, 0xc8322b, -0.14, 0.045, 0.28),
+      box(0.2, 0.13, 0.04, 0xc8322b, 0.14, 0.045, 0.28),
+      box(0.14, 0.08, 0.05, 0xe8f4ff, -0.14, 0.045, 0.283),
+      box(0.14, 0.08, 0.05, 0xe8f4ff, 0.14, 0.045, 0.283),
+      box(0.1, 0.03, 0.04, 0xc8322b, 0, 0.06, 0.283),
+    );
+  }
+
+  // Penutup kepala / topi
+  if (hat === 'peci') head.add(cyl(0.31, 0.33, 0.26, hatColor ?? 0x15151c, 0, 0.5, 0, 10));
+  if (hat === 'caping') head.add(cone(0.82, 0.42, hatColor ?? 0xd8b56a, 0, 0.56, 0, 14));
+  if (hat === 'helm') {
+    head.add(
+      ball(0.42, hatColor ?? 0x2563c9, 0, 0.26, -0.03),
+      box(0.6, 0.06, 0.2, 0x16202e, 0, 0.26, 0.34),
+      box(0.12, 0.24, 0.72, 0xf6ead0, 0, 0.45, -0.04),
+    );
+  }
+  if (hat === 'helmRetro') {
+    const gl = cyl(0.1, 0.1, 0.08, 0x22242a, -0.14, 0.36, 0.36, 8);
+    const gr = cyl(0.1, 0.1, 0.08, 0x22242a, 0.14, 0.36, 0.36, 8);
+    const ll = cyl(0.075, 0.075, 0.09, 0xd8a832, -0.14, 0.36, 0.365, 8);
+    const lr = cyl(0.075, 0.075, 0.09, 0xd8a832, 0.14, 0.36, 0.365, 8);
+    gl.rotation.x = gr.rotation.x = ll.rotation.x = lr.rotation.x = Math.PI / 2;
+    head.add(
+      ball(0.41, hatColor ?? 0xd8c59e, 0, 0.27, -0.02),
+      cyl(0.4, 0.41, 0.07, 0x3a261a, 0, 0.21, -0.02, 10),
+      gl, gr, ll, lr,
+    );
+  }
+  if (hat === 'kerudung') {
+    const kc = hatColor ?? 0x7a2f6b;
+    head.add(
+      box(0.68, 0.68, 0.42, kc, 0, 0.05, -0.14),
+      box(0.66, 0.2, 0.62, kc, 0, 0.34, 0),
+      box(0.68, 0.2, 0.44, kc, 0, -0.32, 0.02),
+    );
+  }
   if (hat === 'siger') {
-    head.add(box(0.74, 0.16, 0.4, 0xf2b928, 0, 0.38, 0));
+    const sc = hatColor ?? 0xf2b928;
+    head.add(box(0.74, 0.16, 0.4, sc, 0, 0.38, 0));
     for (let i = -4; i <= 4; i++)
       head.add(cone(0.07, 0.3 - Math.abs(i) * 0.015, 0xffd23f, i * 0.1, 0.58 + Math.abs(i) * 0.025, 0, 4));
   }
+  if (hat === 'topi') {
+    const tc = hatColor ?? 0xb8231a;
+    head.add(
+      cyl(0.31, 0.35, 0.22, tc, 0, 0.44, -0.02, 10),
+      box(0.48, 0.05, 0.34, tc, 0, 0.34, 0.31),
+      box(0.1, 0.04, 0.1, accent, 0, 0.56, -0.02),
+    );
+  }
+  if (hat === 'rimba') {
+    const rc = hatColor ?? 0x4a6b3a;
+    head.add(
+      cyl(0.28, 0.33, 0.24, rc, 0, 0.47, 0, 10),
+      cyl(0.6, 0.64, 0.05, rc, 0, 0.35, 0, 12),
+      cyl(0.34, 0.34, 0.06, 0xd9a520, 0, 0.39, 0, 10),
+    );
+  }
+  if (hat === 'iket') {
+    const ic = hatColor ?? 0x5a1420;
+    head.add(
+      cyl(0.31, 0.34, 0.28, ic, 0, 0.5, 0, 10),
+      cyl(0.345, 0.345, 0.06, 0xf2b928, 0, 0.42, 0, 10),
+      cyl(0.325, 0.325, 0.05, 0xffd23f, 0, 0.58, 0, 10),
+      cone(0.1, 0.16, 0xffd23f, 0, 0.54, 0.32, 4),
+    );
+  }
+  if (hat === 'bandana') {
+    const bc = hatColor ?? 0xd9412f;
+    const knot1 = box(0.08, 0.24, 0.04, bc, -0.08, 0.12, -0.32);
+    knot1.rotation.z = -0.35;
+    const knot2 = box(0.08, 0.2, 0.04, bc, 0.08, 0.14, -0.32);
+    knot2.rotation.z = 0.35;
+    head.add(box(0.62, 0.13, 0.58, bc, 0, 0.23, 0), knot1, knot2);
+  }
+
   body.add(head);
   [...legs, ...arms, head, body].forEach(flatten);
   const mouth = box(0.2, 0.05, 0.03, 0x5a241c, 0, -0.14, 0.275);
@@ -121,6 +559,21 @@ export function person({ shirt = 0xd9412f, pants = 0x2f3b52, skin = 0xc98e62, ha
   root.scale.setScalar(scale * HUMAN);
   root.userData = { legs, arms, body, head, mouth, phase: Math.random() * 6 };
   return root;
+}
+
+// Payung dipegang tangan kanan, digantung pada tubuh orang (satuan model).
+export function umbrella(color = 0xb8231a) {
+  const g = new THREE.Group();
+  g.add(cone(1.15, 0.42, color, 0, 3.12, 0.05, 10), cyl(0.04, 0.04, 1.5, 0x2a2b30, 0, 2.3, 0.18, 5), ball(0.07, 0x2a2b30, 0, 3.38, 0.05, 0));
+  g.position.x = 0.34;
+  return bake(g);
+}
+
+// Jas hujan ponco untuk pengendara.
+export function poncho(color = 0x1f5c8a) {
+  const g = new THREE.Group();
+  g.add(cyl(0.3, 0.78, 1.15, color, 0, 1.36, -0.03, 10), cone(0.42, 0.34, color, 0, 2.5, -0.03, 10));
+  return bake(g);
 }
 
 export function animatePerson(p, dt, speed) {
@@ -152,7 +605,7 @@ export function sit(p) {
 }
 
 // ---------- Kendaraan ----------
-export function motorbike(color = 0xc8322b) {
+export function motorbike(color = 0xc8322b, { accent = 0x1d1d22, seatColor = null, extra = 'standar' } = {}) {
   const g = new THREE.Group();
   const wheels = [-0.95, 0.95].map((z) => {
     const w = new THREE.Group();
@@ -165,13 +618,48 @@ export function motorbike(color = 0xc8322b) {
   });
   g.add(
     box(0.42, 0.5, 1.3, color, 0, 0.86, -0.1),
-    box(0.36, 0.16, 1.0, 0x1d1d22, 0, 1.17, -0.4),
+    box(0.45, 0.1, 1.16, accent, 0, 0.86, -0.12),
+    box(0.36, 0.16, 1.0, seatColor ?? accent, 0, 1.17, -0.4),
     box(0.5, 0.9, 0.22, color, 0, 1.05, 0.68),
+    box(0.52, 0.12, 0.24, accent, 0, 1.15, 0.68),
     box(0.3, 0.3, 0.6, 0x565a61, 0, 0.55, 0),
     box(1.05, 0.1, 0.1, 0x2a2b30, 0, 1.62, 0.72),
     box(0.26, 0.22, 0.12, 0xfff2b0, 0, 1.38, 0.84),
     box(0.5, 0.08, 0.5, 0x2a2b30, 0, 1.02, -1.15),
   );
+  if (extra === 'boks' || extra === 'lengkap') {
+    g.add(
+      box(0.56, 0.44, 0.52, 0x24262c, 0, 1.28, -1.18),
+      box(0.58, 0.09, 0.54, accent, 0, 1.46, -1.18),
+      box(0.34, 0.08, 0.05, 0xd92626, 0, 1.24, -1.45),
+    );
+  }
+  if (extra === 'keranjang' || extra === 'lengkap') {
+    g.add(
+      box(0.46, 0.34, 0.34, 0x3a3d45, 0, 1.2, 0.98),
+      box(0.4, 0.28, 0.28, 0xd8b56a, 0, 1.24, 0.98),
+      box(0.48, 0.06, 0.36, accent, 0, 1.36, 0.98),
+    );
+  }
+  if (extra === 'windshield' || extra === 'lengkap') {
+    const shield = box(0.62, 0.5, 0.05, 0x8bc2dc, 0, 1.88, 0.8);
+    shield.rotation.x = -0.25;
+    g.add(
+      shield,
+      box(0.64, 0.06, 0.07, accent, 0, 1.65, 0.84),
+      cyl(0.025, 0.025, 0.26, 0x2a2b30, -0.44, 1.76, 0.72, 5),
+      cyl(0.025, 0.025, 0.26, 0x2a2b30, 0.44, 1.76, 0.72, 5),
+      box(0.18, 0.11, 0.05, 0x2a2b30, -0.48, 1.9, 0.72),
+      box(0.18, 0.11, 0.05, 0x2a2b30, 0.48, 1.9, 0.72),
+    );
+  }
+  if (extra === 'bendera' || extra === 'lengkap') {
+    g.add(
+      cyl(0.02, 0.02, 0.95, 0xd8dce0, -0.24, 1.86, -1.36, 5),
+      box(0.04, 0.13, 0.36, 0xd92626, -0.24, 2.26, -1.53),
+      box(0.04, 0.12, 0.36, 0xf6f6f4, -0.24, 2.13, -1.53),
+    );
+  }
   wheels.forEach(flatten);
   flatten(g);
   g.userData.wheels = wheels;
