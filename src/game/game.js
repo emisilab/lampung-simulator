@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { person, animatePerson, talkPerson, elephant, animateElephant, box, ball, cone, cyl, group, mat, bake } from '../world/models.js';
 import { label } from '../world/landmarks.js';
 import { PLACES, VILLAGES, place, ISLANDS } from '../world/geo.js';
+import { buildGraph, findRoute, departure, routeText } from '../world/route.js';
+import { pointOf, journeyById, journeyTarget, advanceJourney, reached, DISCLAIMER } from './journeys.js';
 import { QUESTS, INTRO, FINALE, TAMONG_HINTS, PANTUN, SHOP_ITEMS, WARUNG_GOSSIP, PARKING_LINES, NOT_YET, RESUME_ASK, ALL_DONE, AFTER_END } from './content.js';
 import * as T from './talk.js';
 import { MINIGAMES } from '../ui/minigames.js';
@@ -40,6 +42,11 @@ export class Game {
     this.parkingCooldown = 40;
     this.currentPlace = null;
     this.currentVillage = null;
+    this.nearLocality = null;
+    this.graph = world.graph ||= buildGraph(world.terrain);
+    this.route = null; // rute jalan menuju tujuan sekarang, digambar di peta
+    this.routeKey = '';
+    this.routeAge = 0;
     this.seenPlaceFacts = new Set(['balam']);
     this.seenZoneFacts = new Set(['kota', 'kampung']);
     this.zoneFactCooldown = 30;
@@ -573,9 +580,103 @@ export class Game {
     el.classList.add('play');
   }
 
+  // ---------- Perjalanan dan rute ----------
+  // Mulai misi perjalanan. Selain di tingkat Sulit, pemain langsung diantar ke titik berangkat.
+  startJourney(id) {
+    const j = journeyById(id);
+    if (!j) return;
+    if (this.street.chase) return this.ui.toast('Selesaikan dulu kejar-kejarannya!');
+    const origin = pointOf(j.origin);
+    if (this.run) {
+      this.clearRun();
+      this.state.active = null;
+      this.ui.toast('Misi bekal dijeda. Temui pemberi misinya kalau mau mengulang.');
+    }
+    this.state.nav = null;
+    let step = reached(this.player.pos, origin) ? 0 : -1;
+    if (step < 0 && !this.player.rules.noTravel) {
+      const d = departure(this.graph, origin, pointOf(j.stops[0].id));
+      this.player.teleport(d.x, d.z, d.heading);
+      this.rig.yaw = d.heading;
+      this.rig.snap = true;
+      step = 0;
+    }
+    this.state.journey = { id, step };
+    this.ui.close();
+    this.ui.banner(j.title, step < 0 ? `Pergi dulu ke titik berangkat: ${origin.name}` : 'Ikuti garis biru di peta kecil');
+    this.persist();
+  }
+
+  stopJourney() {
+    this.state.journey = null;
+    this.persist();
+  }
+
+  setNav(id) {
+    this.state.nav = id ? { id } : null;
+    this.routeAge = 0;
+    this.persist();
+  }
+
+  updateTravel() {
+    const pl = this.player;
+    // Tidak memotong dialog, pelayaran, kejaran, atau antaran yang sedang dihitung waktunya.
+    if (this.ui.busy || pl.mode === 'boat' || this.street.chase || this.run?.timeLeft != null) return;
+    const nav = this.state.nav && pointOf(this.state.nav.id);
+    if (nav && reached(pl.pos, nav)) {
+      this.state.nav = null;
+      this.audio.play('ok');
+      this.ui.toast(`Sampai di tujuan: ${nav.name}.`, 'good');
+      this.persist();
+    }
+    const t = journeyTarget(this.state.journey);
+    if (!t || !reached(pl.pos, t.point)) return;
+    const result = advanceJourney(this.state);
+    this.audio.play('ok');
+    if (!t.stop) {
+      this.ui.toast('Titik berangkat. Perjalanan dimulai!', 'good');
+      return this.persist();
+    }
+    this.showStop(t, result);
+  }
+
+  showStop({ stop, point, journey }, result) {
+    let reward = 0;
+    if (result.done && result.first) {
+      reward = Math.round((journey.reward * (this.player.mods?.rewardMul ?? 1)) / 500) * 500;
+      this.state.money += reward;
+    }
+    this.persist();
+    const next = journeyTarget(this.state.journey);
+    const leg = next && findRoute(this.graph, point, next.point);
+    const body = h('div', { class: 'stop-card' },
+      h('p', {}, h('b', {}, 'Ada apa di sini: '), stop.see),
+      h('p', {}, h('b', {}, 'Saran: '), stop.tip),
+      next && h('p', { class: 'leg' }, h('b', {}, `Berikutnya: ${next.point.name}`),
+        leg ? ` · ${routeText(leg)}${leg.via.length ? ` · lewat ${leg.via.slice(0, 4).join(', ')}` : ''}` : ''),
+      result.done && h('p', { class: 'leg' }, h('b', {}, 'Perjalanan selesai! '), reward ? `Uang saku +${rupiah(reward)}.` : 'Hadiahnya sudah pernah diambil.',
+        this.state.stage === 'intro' ? ' Sekarang temui Tamong di Bandar Lampung.' : ''),
+      h('small', {}, DISCLAIMER),
+      h('button', { class: 'big', onclick: () => this.ui.close() }, 'Lanjut jalan'));
+    this.ui.open(this.ui.panel(`Sampai: ${point.name}`, body), {
+      onKey: (c) => ['Escape', 'Enter', 'KeyE'].includes(c) && this.ui.close(),
+    });
+  }
+
+  updateRoute(dt, target) {
+    this.routeAge -= dt;
+    const p = this.player.pos;
+    const key = target ? `${Math.round(target.x / 8)},${Math.round(target.z / 8)}` : '';
+    if (key === this.routeKey && this.routeAge > 0) return;
+    this.routeKey = key;
+    this.routeAge = 1;
+    const wanted = target && this.player.mode !== 'boat' && this.world.y(target.x, target.z) > 0.5
+      && Math.hypot(target.x - p.x, target.z - p.z) > (target.travel ? 40 : 160);
+    this.route = wanted ? findRoute(this.graph, p, target) : null;
+  }
+
   // Tujuan yang ditunjuk tiang cahaya dan peta.
   target() {
-    if (this.state.stage === 'intro') return { x: this.tamong.x, z: this.tamong.z, text: 'Temui Tamong' };
     const run = this.run;
     if (run) {
       const q = run.quest, p = this.player.pos;
@@ -613,6 +714,14 @@ export class Game {
       }
       return null;
     }
+    const nav = this.state.nav && pointOf(this.state.nav.id);
+    if (nav) return { x: nav.x, z: nav.z, travel: true, text: `Rute ke ${nav.name}` };
+    const trip = journeyTarget(this.state.journey);
+    if (trip) {
+      const count = trip.stop ? ` (${this.state.journey.step + 1}/${trip.journey.stops.length})` : ' (titik berangkat)';
+      return { x: trip.point.x, z: trip.point.z, travel: true, text: `Perjalanan: menuju ${trip.point.name}${count}` };
+    }
+    if (this.state.stage === 'intro') return { x: this.tamong.x, z: this.tamong.z, text: 'Temui Tamong' };
     if (this.state.stage === 'bekal') {
       if (this.state.done.length === QUESTS.length) return { x: this.siger.x, z: this.siger.z, text: 'Mulai Begawi di Menara Siger' };
       let best = null;
@@ -828,6 +937,7 @@ export class Game {
       this.ui.banner(hereVillage.name, hereVillage.desc);
     }
     this.currentVillage = hereVillage;
+    this.nearLocality = !here && !hereVillage ? this.world.localities?.find((l) => Math.hypot(p.x - l.x, p.z - l.z) < 45) || null : null;
 
     // Fakta singkat saat melintasi zona kebun/hutan/kampung Bali baru (tanpa spam).
     this.zoneFactCooldown = Math.max(0, this.zoneFactCooldown - dt);
@@ -841,9 +951,11 @@ export class Game {
     }
 
     this.updateRun(dt, time);
+    this.updateTravel();
     this.updateFestival(dt, time);
 
     const target = this.target();
+    this.updateRoute(dt, target);
     this.beam.visible = !!target && Math.hypot(target.x - p.x, target.z - p.z) > 9;
     if (target) this.beam.position.set(target.x, Math.max(0, this.world.y(target.x, target.z)) + 46, target.z);
     return target;

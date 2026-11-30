@@ -1,4 +1,6 @@
-import { PLACES, VILLAGES, ISLANDS, RIVERS, LAKES, MOUNTAINS } from '../world/geo.js';
+import { findRoute, routeText } from '../world/route.js';
+import { pointOf, DISCLAIMER } from '../game/journeys.js';
+import { PLACES, VILLAGES, GATES, ISLANDS, RIVERS, LAKES, MOUNTAINS } from '../world/geo.js';
 import { placeProfile, regionById } from '../data/lampung-kb.js';
 import { h } from './ui.js';
 
@@ -131,7 +133,7 @@ export class GameMap {
     g.restore();
   }
 
-  drawMini(player, camYaw, target) {
+  drawMini(player, camYaw, target, route = null) {
     const g = this.mini.getContext('2d');
     const S = this.mini.width, zoom = 5.4, R = S / 2;
     g.clearRect(0, 0, S, S);
@@ -145,6 +147,16 @@ export class GameMap {
     g.rotate(camYaw - Math.PI); // arah pandang selalu di atas
     g.scale(zoom, zoom);
     g.drawImage(this.base, -this.px(player.pos.x), -this.px(player.pos.z));
+    if (route) {
+      g.lineJoin = g.lineCap = 'round';
+      for (const [w, color] of [[1.5, '#0b3d91'], [0.8, '#4fa8ff']]) {
+        g.lineWidth = w;
+        g.strokeStyle = color;
+        g.beginPath();
+        route.points.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](this.px(p.x) - this.px(player.pos.x), this.px(p.z) - this.px(player.pos.z)));
+        g.stroke();
+      }
+    }
     g.restore();
     const place = (x, z) => {
       const dx = (this.px(x) - this.px(player.pos.x)) * zoom, dy = (this.px(z) - this.px(player.pos.z)) * zoom;
@@ -160,14 +172,16 @@ export class GameMap {
   }
 
   // Peta besar interaktif: jalan lintas, jalan desa, sungai, gunung, 12 kota utama & 10 desa cabang.
-  full({ player, visited, questMarks, target, onTravel, onOpenPustaka, noTravel }) {
+  full({ player, visited, questMarks, target, onTravel, onOpenPustaka, noTravel, graph, nav, route: activeRoute, onNav }) {
     const canvas = h('canvas', { width: SIZE, height: SIZE, class: 'bigmap' });
     const g = canvas.getContext('2d');
     const nearest = PLACES.reduce((best, p) => {
       const d = Math.hypot(p.x - player.pos.x, p.z - player.pos.z);
       return !best || d < best.d ? { d, p } : best;
     }, null)?.p || PLACES[0];
-    let listTab = 'kota'; // 'kota' | 'desa'
+    let listTab = 'kota'; // 'kota' | 'desa' | 'pintu'
+    let from = ''; // '' = posisi pemain
+    let preview = null; // rute dari "from" ke tempat yang dipilih
     let selected = { kind: 'place', item: nearest };
 
     const peaks = MOUNTAINS.filter((m) => ['Gunung Pesagi', 'Gunung Tanggamus', 'Gunung Rajabasa'].includes(m.name));
@@ -206,6 +220,42 @@ export class GameMap {
         g.lineWidth = 1.2;
         g.fillRect(this.px(d.x) - 3.8, this.px(d.z) - 3.8, 7.6, 7.6);
         g.strokeRect(this.px(d.x) - 3.8, this.px(d.z) - 3.8, 7.6, 7.6);
+      }
+
+      // Garis rute: pratinjau pilihan (kalau ada) atau rute yang sedang diikuti.
+      const shown = preview || activeRoute;
+      if (shown) {
+        g.lineJoin = g.lineCap = 'round';
+        for (const [w, color] of [[6, '#0b3d91'], [3.2, '#4fa8ff']]) {
+          g.lineWidth = w;
+          g.strokeStyle = color;
+          g.beginPath();
+          shown.points.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](this.px(p.x), this.px(p.z)));
+          g.stroke();
+        }
+      }
+
+      // Nama kecamatan yang dilewati jalan.
+      for (const l of this.world.localities || []) {
+        const x = this.px(l.x), y = this.px(l.z);
+        this.dot(g, x, y, 2, '#ffffff');
+        const name = l.name.replace(/\s*\(.*\)/, '');
+        g.textAlign = 'left';
+        text(name, x + 4.5, y + 3, '#e8f1ff', '600 8px "Avenir Next", sans-serif');
+        g.textAlign = 'center';
+      }
+
+      // Pintu masuk: pelabuhan dan bandara.
+      for (const k of GATES) {
+        const x = this.px(k.x), y = this.px(k.z);
+        g.fillStyle = selected.item.id === k.id ? '#ffffff' : '#7fd0ff';
+        g.strokeStyle = '#12394a';
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.roundRect(x - 5, y - 5, 10, 10, 2.5);
+        g.fill();
+        g.stroke();
+        text(k.id === 'bandara' ? 'Bandara' : 'Pelabuhan', x - (k.id === 'bandara' ? 28 : -2), y + (k.id === 'bandara' ? 3 : 17), '#bfe8ff', '700 9.5px "Avenir Next", sans-serif');
       }
 
       // 10 Desa & Kawasan Cabang (belah ketupat oranye-krem di ujung jalan kecil).
@@ -272,6 +322,11 @@ export class GameMap {
           class: listTab === 'desa' ? 'kb-pill active' : 'kb-pill',
           onclick: () => { listTab = 'desa'; renderSidebar(); },
         }, `Desa & Wisata (${VILLAGES.length})`),
+        h('button', {
+          type: 'button',
+          class: listTab === 'pintu' ? 'kb-pill active' : 'kb-pill',
+          onclick: () => { listTab = 'pintu'; renderSidebar(); },
+        }, `Pintu Masuk (${GATES.length})`),
       );
 
       if (listTab === 'kota') {
@@ -282,11 +337,20 @@ export class GameMap {
             return h('button', {
               type: 'button',
               class: active ? 'selected' : '',
-              onclick: () => { selected = { kind: 'place', item: p }; renderSidebar(); },
+              onclick: () => choose({ kind: 'place', item: p }),
               ondblclick: () => !noTravel && seen && onTravel(p),
               title: p.desc,
             }, seen ? p.name : `${p.name} (belum)`);
           }),
+        );
+      } else if (listTab === 'pintu') {
+        buttonsEl.replaceChildren(
+          ...GATES.map((k) => h('button', {
+            type: 'button',
+            class: selected.item.id === k.id ? 'selected' : '',
+            onclick: () => choose({ kind: 'gate', item: k }),
+            title: k.desc,
+          }, k.name)),
         );
       } else {
         buttonsEl.replaceChildren(
@@ -295,7 +359,7 @@ export class GameMap {
             return h('button', {
               type: 'button',
               class: active ? 'selected' : '',
-              onclick: () => { selected = { kind: 'village', item: v }; renderSidebar(); },
+              onclick: () => choose({ kind: 'village', item: v }),
               title: v.desc,
             }, v.name);
           }),
@@ -324,6 +388,8 @@ export class GameMap {
             }, 'Buka di Pustaka (L)'),
           ),
         ].filter(Boolean));
+      } else if (selected.kind === 'gate') {
+        infoCard.replaceChildren(h('b', {}, selected.item.name), h('small', {}, 'Pintu masuk Lampung'), h('p', {}, selected.item.desc));
       } else {
         const v = selected.item;
         const reg = regionById(v.regionId);
@@ -341,6 +407,37 @@ export class GameMap {
           ),
         ].filter(Boolean));
       }
+      infoCard.append(planner());
+    };
+
+    // "Petunjuk arah": jarak, lama tempuh, dan tempat yang dilewati dari mana pun ke tempat terpilih.
+    const planner = () => {
+      const to = selected.item;
+      const origin = from ? pointOf(from) : player.pos;
+      const same = Math.hypot(origin.x - to.x, origin.z - to.z) < 40;
+      const picker = h('select', { 'aria-label': 'Titik berangkat', onchange: (e) => { from = e.target.value; plan(); renderSidebar(); } },
+        h('option', { value: '' }, 'Posisi saya'),
+        [...GATES, ...PLACES, ...VILLAGES].map((k) => h('option', { value: k.id, selected: from === k.id }, k.name)));
+      const heading = nav === to.id;
+      return h('div', { class: 'map-route' },
+        h('label', {}, 'Dari ', picker),
+        same ? h('p', {}, 'Titik berangkat dan tujuan sama.')
+          : preview ? h('p', {}, h('strong', {}, routeText(preview)), preview.via.length ? ` · lewat ${preview.via.join(' → ')}` : '')
+            : h('p', {}, 'Belum ada jalan yang tersambung.'),
+        onNav && h('button', {
+          type: 'button',
+          onclick: () => onNav(heading ? null : to.id),
+        }, heading ? 'Hapus tujuan' : 'Pandu saya ke sini'),
+        h('small', {}, DISCLAIMER));
+    };
+    const plan = () => {
+      const origin = from ? pointOf(from) : player.pos;
+      preview = graph && Math.hypot(origin.x - selected.item.x, origin.z - selected.item.z) >= 40 ? findRoute(graph, origin, selected.item) : null;
+    };
+    const choose = (next) => {
+      selected = next;
+      plan();
+      renderSidebar();
     };
 
     canvas.addEventListener('click', (e) => {
@@ -356,20 +453,30 @@ export class GameMap {
         const d = Math.hypot(this.px(v.x) - cx, this.px(v.z) - cy);
         if (d < best) { best = d; hit = { kind: 'village', item: v }; }
       }
+      for (const k of GATES) {
+        const d = Math.hypot(this.px(k.x) - cx, this.px(k.z) - cy);
+        if (d < best) { best = d; hit = { kind: 'gate', item: k }; }
+      }
       if (hit) {
-        selected = hit;
-        listTab = hit.kind === 'place' ? 'kota' : 'desa';
-        renderSidebar();
+        listTab = { place: 'kota', village: 'desa', gate: 'pintu' }[hit.kind];
+        choose(hit);
       }
     });
 
+    // Saat dibuka, tampilkan rute yang sedang diikuti; pratinjau baru muncul setelah memilih tempat.
+    if (nav && pointOf(nav)) {
+      const item = pointOf(nav);
+      selected = { kind: GATES.includes(item) ? 'gate' : VILLAGES.includes(item) ? 'village' : 'place', item };
+      listTab = { place: 'kota', village: 'desa', gate: 'pintu' }[selected.kind];
+    }
+    if (!activeRoute) plan();
     renderSidebar();
     const list = h('div', { class: 'travel' },
       h('h3', {}, noTravel ? 'Peta & Info Daerah' : 'Daerah, Desa & Lompat Cepat'),
       infoCard,
       tabBar,
       buttonsEl,
-      h('p', { class: 'legend' }, 'Garis emas tebal: Jalan Lintas · Garis tipis: Jalan Desa · Belah ketupat oranye: Desa/Wisata · Kuning: misi · Hijau: selesai · Biru: dermaga · Merah: rusak parah'));
+      h('p', { class: 'legend' }, 'Garis emas tebal: Jalan Lintas · Garis tipis: Jalan Desa · Belah ketupat oranye: Desa/Wisata · Kuning: misi · Hijau: selesai · Biru: dermaga · Kotak biru: pintu masuk · Garis biru: rute · Merah: rusak parah'));
     return h('div', { class: 'mapwrap' }, canvas, list);
   }
 }

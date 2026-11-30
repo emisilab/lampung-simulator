@@ -101,7 +101,7 @@ export const ROAD_WIDTHS = {
 
 const refPt = (p) => {
   if (typeof p !== 'string') return toWorld(...p);
-  const found = place(p) || village(p);
+  const found = place(p) || village(p) || gate(p);
   return { x: found.x, z: found.z };
 };
 
@@ -111,6 +111,15 @@ const R = (id, name, kind, pts, villageZone = null) => ({
 
 // 7 ruas jalan utama (indeks 0..6 tetap terjaga agar kompatibel dengan logika misi & kerusakan)
 // ditambah jaringan jalan kecil / jalan desa bercabang ke desa, situs budaya, dan dermaga.
+// Pintu masuk Lampung yang bukan "daerah" misi: pelabuhan penyeberangan dan bandara.
+const G = (id, name, lon, lat, desc) => ({ id, name, ...toWorld(lon, lat), pad: 22, desc });
+export const GATES = [
+  G('pelabuhan', 'Pelabuhan Bakauheni', 105.769, -5.901, 'Dermaga feri dari Merak, Banten. Pintu masuk lewat darat dan laut dari Pulau Jawa.'),
+  { ...G('bandara', 'Bandara Radin Inten II', 105.166, -5.236, 'Bandara utama Lampung di Natar, Lampung Selatan.'), pad: 44, flat: true },
+];
+
+export const gate = (id) => GATES.find((g) => g.id === id);
+
 export const ROAD_SPECS = [
   // --- Jalan Lintas Utama & Provinsi ---
   R('jalinbar', 'Jalan Lintas Barat (Balam–Pringsewu–Kota Agung–Liwa)', 'lintas', [
@@ -120,13 +129,13 @@ export const ROAD_SPECS = [
     'liwa', [104.09, -5.07], [104.04, -5.17], 'krui',
   ]),
   R('jalinteng', 'Jalan Lintas Tengah (Balam–Metro–Terbanggi–Menggala)', 'lintas', [
-    'balam', [105.28, -5.26], 'metro', [105.26, -4.96], 'terbanggi', [105.22, -4.64], 'menggala', [105.30, -4.20], [105.36, -3.92],
+    'balam', [105.222, -5.312], [105.213, -5.228], [105.226, -5.165], 'metro', [105.26, -4.96], 'terbanggi', [105.22, -4.64], 'menggala', [105.30, -4.20], [105.36, -3.92],
   ]),
   R('metro_kambas', 'Jalan Provinsi Metro–Way Kambas', 'provinsi', [
     'metro', [105.47, -5.08], [105.60, -4.99], 'kambas',
   ]),
   R('jalinsum_selatan', 'Jalan Lintas Sumatra Selatan (Balam–Kalianda–Bakauheni)', 'lintas', [
-    'balam', [105.38, -5.42], [105.46, -5.56], 'kalianda', [105.66, -5.76], 'siger',
+    'balam', [105.38, -5.42], [105.46, -5.56], 'kalianda', [105.66, -5.76], [105.730, -5.808], [105.767, -5.838], [105.771, -5.872], 'pelabuhan',
   ]),
   R('pringsewu_kiluan', 'Jalan Provinsi Pringsewu–Teluk Kiluan', 'provinsi', [
     'pringsewu', [104.99, -5.50], [105.02, -5.64], 'kiluan',
@@ -169,8 +178,12 @@ export const ROAD_SPECS = [
   R('desa_canti', 'Jalan Desa Canti – Dermaga Canti', 'desa', [
     'kalianda', [105.565, -5.725], 'canti',
   ], 'kampung'),
-  R('desa_bakauheni', 'Jalan Turunan Pelabuhan Bakauheni', 'desa', [
-    'siger', [105.758, -5.884], [105.770, -5.904],
+  // Menara Siger punya jalan masuk sendiri yang berakhir di halaman parkir, tidak menembus menara.
+  R('akses_siger', 'Jalan Masuk Menara Siger', 'desa', [
+    [105.771, -5.872], [105.758, -5.8715], [105.7445, -5.8645],
+  ], 'kampung'),
+  R('akses_bandara', 'Jalan Akses Bandara Radin Inten II', 'provinsi', [
+    [105.213, -5.228], [105.19, -5.236], 'bandara',
   ], 'kampung'),
 ];
 
@@ -184,6 +197,28 @@ export const DOCKS = [
   D('kaliandaDock', 'Dermaga Canti', 105.545, -5.775),
   D('bakauheni', 'Pelabuhan Bakauheni', 105.775, -5.918),
   D('kruiDock', 'Dermaga Krui', 103.935, -5.225),
+];
+
+// Nama kecamatan dan kota yang dilewati, seperti label di peta. Posisinya menempel ke ruas jalan.
+const L = (name, lon, lat, road) => ({ name, road, ...toWorld(lon, lat) });
+export const LOCALITIES = [
+  L('Penengahan', 105.660, -5.760, 'jalinsum_selatan'),
+  L('Sidomulyo', 105.491, -5.599, 'jalinsum_selatan'),
+  L('Tarahan', 105.436, -5.517, 'jalinsum_selatan'),
+  L('Panjang', 105.385, -5.424, 'jalinsum_selatan'),
+  L('Natar', 105.216, -5.290, 'jalinteng'),
+  L('Tegineneng', 105.224, -5.168, 'jalinteng'),
+  L('Punggur', 105.279, -5.006, 'jalinteng'),
+  L('Bandar Jaya', 105.242, -4.890, 'jalinteng'),
+  L('Simpang Pematang (Mesuji)', 105.315, -4.121, 'jalinteng'),
+  L('Gedong Tataan', 105.150, -5.330, 'jalinbar'),
+  L('Gading Rejo', 105.049, -5.330, 'jalinbar'),
+  L('Talang Padang', 104.819, -5.360, 'jalinbar'),
+  L('Gisting', 104.734, -5.414, 'jalinbar'),
+  L('Sumber Jaya', 104.300, -4.800, 'liwa_terbanggi'),
+  L('Bukit Kemuning', 104.550, -4.660, 'liwa_terbanggi'),
+  L('Kotabumi', 104.879, -4.740, 'liwa_terbanggi'),
+  L('Sukadana', 105.540, -5.035, 'metro_kambas'),
 ];
 
 export const WORLD_HALF = 2900;

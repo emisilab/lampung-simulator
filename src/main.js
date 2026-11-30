@@ -7,6 +7,8 @@ import { Effects } from './world/fx.js';
 import { updateAtmosphere } from './actors/atmosphere.js';
 import { Weather } from './world/weather.js';
 import { place } from './world/geo.js';
+import { buildGraph, findRoute, departure, routeText } from './world/route.js';
+import { STARTS, JOURNEYS, startById, journeyById, pointOf, DISCLAIMER } from './game/journeys.js';
 import { Input } from './core/input.js';
 import { Audio } from './core/audio.js';
 import { Voice } from './core/voice.js';
@@ -102,6 +104,7 @@ function snapshot() {
 
 function build() {
   world = new World(scene);
+  world.graph = buildGraph(world.terrain);
   sky = new Sky(scene);
   weather = new Weather(scene, world, sky);
   effects = new Effects(scene);
@@ -111,7 +114,8 @@ function build() {
   life = new Life(world, scene);
 }
 
-function startPlay(fresh) {
+function startPlay(fresh, startId = 'rumah') {
+  const origin = startById(startId);
   if (fresh) {
     const settings = state.settings;
     const character = normalizeCharacter(state.character);
@@ -120,6 +124,12 @@ function startPlay(fresh) {
     state = { ...freshState(), settings, character, wardrobe, hat: character.look.hat };
     state.money = difficulty(settings).startMoney + mods.startMoneyBonus;
     state.rep = Math.min(100, 50 + mods.startRepBonus);
+    // Mulai dari pintu masuk lain: muncul di jalan di sana, dengan misi perjalanannya sendiri.
+    if (origin.at) {
+      const first = journeyById(origin.journey).stops[0];
+      const d = departure(world.graph, pointOf(origin.at), pointOf(first.id));
+      Object.assign(state, { start: origin.id, pos: [d.x, d.z, d.heading], visited: [], journey: { id: origin.journey, step: 0 } });
+    }
   }
   game = new Game({ world, scene, player, rig, life, ui, audio, voice, map, state, persist, snapshot });
   // Pemain baru langsung menghadap Tamong.
@@ -135,10 +145,73 @@ function startPlay(fresh) {
   ui.show('#title', false);
   ui.show('#hud', true);
   persist();
-  if (state.stage === 'intro') {
+  if (fresh && origin.at) openArrival(origin);
+  else if (state.stage === 'intro' && !state.journey) {
     ui.banner('Bandar Lampung', 'Tamong menunggu di depan Nuwo Sesat');
     ui.toast('Jalan: WASD · Lari: Shift · Ngobrol: E · Motor: F · Karakter: C · Bantuan: H', 'good');
   }
+}
+
+// Rangkaian persinggahan sebuah perjalanan beserta jarak tiap potongnya.
+function itinerary(journey) {
+  let from = pointOf(journey.origin);
+  let km = 0, hours = 0;
+  const legs = journey.stops.map((stop) => {
+    const to = pointOf(stop.id), r = findRoute(world.graph, from, to);
+    from = to;
+    km += r.km;
+    hours += r.hours;
+    return h('li', {}, h('b', {}, to.name), h('span', {}, `${routeText(r)}${r.via.length ? ` · lewat ${r.via.slice(0, 4).join(', ')}` : ''}`));
+  });
+  return { total: routeText({ km, hours }), node: h('ol', { class: 'legs' }, h('li', { class: 'origin' }, h('b', {}, pointOf(journey.origin).name), h('span', {}, 'Titik berangkat')), legs) };
+}
+
+function openArrival(origin) {
+  const journey = journeyById(origin.journey);
+  const trip = itinerary(journey);
+  modal(ui.panel(`Tiba di ${origin.name}`, h('div', { class: 'stop-card' },
+    h('p', {}, origin.arrive),
+    h('h3', {}, 'Yang perlu diketahui'),
+    h('ul', {}, origin.tips.map((t) => h('li', {}, t))),
+    h('h3', {}, `${journey.title} (${trip.total})`),
+    trip.node,
+    h('small', {}, DISCLAIMER),
+    h('button', { class: 'big', onclick: () => ui.close() }, 'Gas, mulai jalan'))));
+  ui.toast('Naik Si Jalu: F · Peta & petunjuk arah: M · Daftar perjalanan: N', 'good');
+}
+
+// Layar pilih titik mulai untuk permainan baru.
+function openStartPicker() {
+  modal(ui.panel('Mulai dari mana?', h('div', { class: 'journeys' },
+    h('p', {}, 'Pilih sesuai caramu datang ke Lampung. Cerita Begawi tetap sama; bedanya perjalanan pertamamu.'),
+    STARTS.map((s) => {
+      const journey = journeyById(s.journey);
+      return h('button', { type: 'button', class: 'start-card', onclick: () => { ui.close(); startPlay(true, s.id); } },
+        h('em', {}, s.from), h('b', {}, s.name), h('span', {}, s.desc),
+        journey && h('small', {}, `Perjalanan pertama: ${[journey.origin, ...journey.stops.map((k) => k.id)].map((id) => pointOf(id).name).join(' → ')} · ${itinerary(journey).total}`));
+    })), { wide: true }));
+}
+
+function openJourneys() {
+  const nav = state.nav && pointOf(state.nav.id);
+  const noTravel = difficulty(state.settings).noTravel;
+  modal(ui.panel('Perjalanan Keliling Lampung', h('div', { class: 'journeys' },
+    h('p', {}, noTravel
+      ? 'Tingkat Sulit: datangi sendiri titik berangkatnya, lalu ikuti persinggahan satu per satu.'
+      : 'Kamu diantar ke titik berangkat, lalu menempuh sendiri tiap persinggahan. Tiap tempat punya info dan saran.'),
+    nav && h('p', {}, `Tujuan di peta: ${nav.name}. `, h('button', { type: 'button', onclick: () => { game.setNav(null); openJourneys(); } }, 'Hapus tujuan')),
+    JOURNEYS.map((j) => {
+      const active = state.journey?.id === j.id, done = state.journeysDone?.includes(j.id);
+      const trip = itinerary(j);
+      return h('section', { class: `journey${active ? ' active' : ''}` },
+        h('h3', {}, j.title),
+        h('p', {}, `${j.summary} Total ${trip.total}.${done ? ' · Sudah selesai' : ` · Uang saku ${rupiah(j.reward)}`}`),
+        h('details', { open: active }, h('summary', {}, 'Lihat rute'), trip.node),
+        active
+          ? h('button', { type: 'button', onclick: () => { game.stopJourney(); openJourneys(); } }, 'Berhenti dari perjalanan ini')
+          : h('button', { type: 'button', onclick: () => game.startJourney(j.id) }, done ? 'Jalani lagi' : 'Mulai perjalanan'));
+    }),
+    h('small', {}, DISCLAIMER)), { wide: true }), ['KeyN']);
 }
 
 // Tombol T: pagi → siang → sore → malam.
@@ -185,7 +258,7 @@ function helpBody() {
   const rows = [
     ['W A S D / panah', 'Jalan, gas, rem, belok'], ['Shift', 'Lari / tambah gas'], ['Spasi', 'Lompat / rem tangan'],
     ['E', 'Ketok pintu rumah, ngobrol warga/petugas, jajan warung/toko, servis bengkel, isi bensin, naik perahu'], ['F', 'Naik/turun kendaraan, panggil motor, cegat kendaraan di jalan, turun perahu'], ['Geser trackpad / mouse', 'Putar kamera (klik tahan lalu geser)'],
-    ['Q dan R', 'Putar kamera lewat keyboard'], ['Scroll dua jari', 'Perbesar dan perkecil'], ['M', 'Peta, info daerah, dan lompat cepat'],
+    ['Q dan R', 'Putar kamera lewat keyboard'], ['Scroll dua jari', 'Perbesar dan perkecil'], ['M', 'Peta, info daerah, petunjuk arah, dan lompat cepat'], ['N', 'Misi perjalanan antarkota'],
     ['J', 'Buku petualangan'], ['C', 'Studio kustomisasi karakter, atribut, bakat, & Si Jalu'], ['L', 'Pustaka Lampung (ensiklopedia, kamus, dan kuis)'], ['P', 'Foto'], ['B', 'Panggil tukang tambal ban atau antar bensin'], ['G', 'Rombongan teman jalan dan nama baik'], ['K', 'Klakson (minta tolong saat dikejar)'], ['T', 'Ganti waktu: pagi, siang, sore, malam'], ['Esc', 'Jeda dan pengaturan'],
   ];
   return h('div', { class: 'keys' }, rows.map(([k, d]) => h('div', {}, h('kbd', {}, k), h('span', {}, d))));
@@ -259,6 +332,14 @@ function openMap() {
     onTravel: (p) => game.travel(p),
     onOpenPustaka: (opts) => openPustaka(typeof opts === 'string' ? { initialPlaceId: opts } : opts),
     noTravel: difficulty(state.settings).noTravel,
+    graph: world.graph,
+    nav: state.nav?.id,
+    route: game.route,
+    onNav: (id) => {
+      game.setNav(id);
+      ui.close();
+      if (id) ui.toast(`Rute dipasang ke ${pointOf(id).name}. Ikuti garis biru di peta kecil.`, 'good');
+    },
   }), { wide: true }), ['KeyM']);
 }
 
@@ -285,6 +366,7 @@ function openJournal() {
   modal(ui.panel('Buku Petualangan', h('div', {},
     h('div', { class: 'journal-head' },
       h('p', { class: 'summary' }, `Bekal ${state.done.length}/${QUESTS.length} · Pantun ${state.pantun.length}/${PANTUN.length} · Daerah ${state.visited.length}/12 · ${rupiah(state.money)}`),
+      h('button', { type: 'button', onclick: openJourneys }, 'Perjalanan (N)'),
       h('button', { type: 'button', onclick: () => openPustaka() }, 'Buka Pustaka Lampung (L)'),
     ),
     h('ul', { class: 'quests' }, quests),
@@ -314,6 +396,7 @@ function openPause() {
     toggle('Dialog lanjut otomatis', 'autoNext', [true, false], ['ya', 'tidak']),
     toggle('Grafis', 'quality', ['tinggi', 'sedang', 'hemat'], ['tinggi', 'sedang', 'hemat baterai']),
     toggle('Begal malam', 'begal', [true, false], ['ada (tanpa kekerasan)', 'dimatikan']),
+    h('button', { onclick: openJourneys }, 'Perjalanan Keliling Lampung (N)'),
     h('button', { onclick: () => openCustomizer() }, 'Kustomisasi Karakter & Si Jalu (C)'),
     h('button', { onclick: () => openPustaka() }, 'Pustaka Lampung (L)'),
     h('button', { onclick: openHelp }, 'Cara main'),
@@ -344,7 +427,8 @@ function titleScreen() {
         startNew.textContent = 'Klik lagi untuk menghapus simpanan lama';
         return;
       }
-      startPlay(true);
+      audio.unlock();
+      openStartPicker();
     },
   }, saved ? 'Main dari awal' : 'Mulai petualangan');
   const customBtn = h('button', {
@@ -380,12 +464,13 @@ function hud(target) {
   const hh = Math.floor(state.hour), mm = Math.floor((state.hour % 1) * 6) * 10;
   const seasonTag = state.settings.weather === 'otomatis' ? ` · ${season(state.settings).shortName}` : '';
   ui.set('#clock', `${String(hh).padStart(2, '0')}.${String(mm).padStart(2, '0')} ${timeName(state.hour)} · ${weather.label}${seasonTag}`);
-  ui.set('#where', game.currentPlace?.name || game.currentVillage?.name || (player.mode === 'boat' ? 'Di perairan' : 'Perjalanan'));
+  ui.set('#where', game.currentPlace?.name || game.currentVillage?.name || (player.mode === 'boat' ? 'Di perairan' : game.nearLocality ? `Melintasi ${game.nearLocality.name}` : 'Perjalanan'));
   ui.set('#bekal', `Bekal ${state.done.length}/${QUESTS.length} · ${difficulty(state.settings).name}`);
   let text = target?.text || 'Jalan-jalan bebas. Cari pantun!';
   if (target) {
     const d = Math.hypot(target.x - player.pos.x, target.z - player.pos.z);
-    if (d > 20) text += ` · ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d / 10) * 10 + ' m'}`;
+    if (target.travel && game.route) text += ` · ${routeText(game.route)} (jarak asli)`;
+    else if (d > 20) text += ` · ${d > 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d / 10) * 10 + ' m'}`;
   }
   ui.set('#objective', text);
   ui.show('#speed', player.mode !== 'foot');
@@ -419,6 +504,7 @@ function step(dt) {
     if (ui.busy) ui.key(code);
     else if (code === 'Escape') openPause();
     else if (code === 'KeyM') openMap();
+    else if (code === 'KeyN') openJourneys();
     else if (code === 'KeyJ' || code === 'Tab') openJournal();
     else if (code === 'KeyC') openCustomizer();
     else if (code === 'KeyL') openPustaka();
@@ -463,7 +549,7 @@ function step(dt) {
     world.update(dt, elapsed);
     hud(target);
     miniTimer -= dt;
-    if (miniTimer <= 0) { miniTimer = 0.05; map.drawMini(player, rig.yaw, target); }
+    if (miniTimer <= 0) { miniTimer = 0.05; map.drawMini(player, rig.yaw, target, game.route); }
     const action = ui.busy ? null : game.actions();
     const main = action?.find((a) => a[0] === 'E') || action?.find((a) => !a[1].startsWith('Panggil'));
     ui.prompt(main?.[0], main?.[1]);
