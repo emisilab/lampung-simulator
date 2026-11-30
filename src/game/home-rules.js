@@ -2,6 +2,7 @@
 // sedang di rumah, apa jadinya kalau pintu diketok, dan jam buka warung. Murni logika, bisa dites.
 import { ARCHETYPES, makeProfile, activityFor } from './npc-rules.js';
 import { rng } from '../core/math.js';
+import { STILT, STILT_SPOTS } from '../world/stilt.js';
 
 export const HOUSE_TYPES = new Set(['tembok1', 'tembok2', 'tembok3', 'panggung1', 'panggung2', 'bali']);
 
@@ -22,9 +23,11 @@ const SHAPES = {
     knock: [0, 4.3], knockR: 2.4, door: [0, 2.95, 0.38], leaf: { z: 2.54, y: 1.48, w: 1.35, h: 2.16, color: 0x6b4126 },
     porch: [-2.9, 3.5, 0.38], yard: [-5.2, 2.6, 0],
   },
+  // Rumah panggung bisa dinaiki: ruang dalam, serambi, dan tangga (denah di world/stilt.js).
   panggung: {
-    knock: [0, 6.7], knockR: 2.5, door: [0, 2.75, 1.92], leaf: { z: 2.18, y: 2.84, w: 1.26, h: 1.92, color: 0x3d2616 },
-    porch: [2.4, 3.15, 1.92], yard: [-5.2, 3.5, 0],
+    walk: true, knock: [0, 5.2], knockR: 2.6, door: [0, 1.5, STILT.floor],
+    leaf: { z: STILT.front, y: STILT.floor + STILT.doorHeight / 2, w: STILT.doorHalf * 2, h: STILT.doorHeight, color: 0x7a4f2c },
+    porch: [2.3, 2.7, STILT.floor], yard: [-5.4, 3.0, 0],
   },
   bali: {
     knock: [0, 2.6], knockR: 2.8, door: [0, 1.0, 0.16], leaf: { z: 0.47, y: 1.2, w: 1.17, h: 1.92, color: 0xd9a520 },
@@ -118,6 +121,18 @@ export function knockOutcome(members, { hour = 12, rain = 0, knocks = 1, rep = 5
   // Kadang orang di belakang rumah tidak dengar ketokan pertama.
   if (knocks === 1 && roll < 0.18) return { kind: 'kosong', who: null, away: null, deaf: true };
   return { kind: 'buka', who };
+}
+
+// Siapa yang ada di dalam rumah panggung (bukan di teras): tidur, memasak, atau duduk di tikar.
+export function insideMember(members, seed, hour, rain = 0, outWho = null) {
+  const home = members.filter((m) => m !== outWho && isHome(m, hour, rain));
+  if (!home.length) return null;
+  const sleeper = home.find((m) => isAsleep(m, hour));
+  if (sleeper) return { who: sleeper, pose: 'tidur', spot: STILT_SPOTS.sleep };
+  const rand = rng(seed * 53 + Math.floor(hour * 2));
+  const who = home[Math.floor(rand() * home.length)];
+  const cooking = ARCHETYPES[who.arch].female && !ARCHETYPES[who.arch].kid && ((hour > 5 && hour < 9) || (hour > 15 && hour < 18.5));
+  return { who, pose: cooking ? 'masak' : 'duduk', spot: cooking ? STILT_SPOTS.cook : STILT_SPOTS.sit };
 }
 
 // Siapa yang terlihat bersantai di teras / menyapu halaman pada jam ini (atau null).

@@ -104,7 +104,13 @@ export class Scenery {
       add(it.type, it.x, it.y, it.z, it.rot);
       const c = Math.cos(it.rot), s = Math.sin(it.rot);
       const m = it.type === 'tiang' || it.type === 'lampu' ? 'besi' : it.type.startsWith('panggung') || it.type === 'saung' ? 'kayu' : 'tembok';
-      for (const [dx, dz, r] of this.prefab(it.type).solids) solids.push({ x: it.x + dx * c + dz * s, z: it.z - dx * s + dz * c, r, m });
+      for (const [dx, dz, r, lo, hi] of this.prefab(it.type).solids) {
+        const hit = { x: it.x + dx * c + dz * s, z: it.z - dx * s + dz * c, r, m };
+        // Rumah panggung: dinding hanya berlaku di lantai atas, tiang kolong hanya di tanah.
+        if (lo != null) hit.lo = it.y + lo;
+        if (hi != null) hit.hi = it.y + hi;
+        solids.push(hit);
+      }
     }
 
     for (const d of this.furniture.get(key) || []) {

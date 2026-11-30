@@ -17,6 +17,7 @@ import { priced, isNight } from './street-rules.js';
 import { REP_EVENT, clampRep } from './vehicle-rules.js';
 import { angleDamp, rng } from '../core/math.js';
 import * as R from './home-rules.js';
+import { STILT, doorSolids } from '../world/stilt.js';
 import * as H from './talk-home.js';
 import * as T from './talk.js';
 
@@ -97,6 +98,7 @@ export class Homes {
     this.active = new Set();
     this.kept = new Set();
     this.doors = new Set();
+    this.leaves = new Set(); // daun pintu rumah panggung yang bisa dibuka sendiri
     this.scanT = 0;
     this.knocking = false;
     this.server = null;
@@ -249,9 +251,11 @@ export class Homes {
     site.active = true;
     this.active.add(site);
     this.kept.add(site);
+    if (site.shape?.walk) this.makeLeaf(site);
   }
 
   deactivate(site) {
+    if (site.leaf) this.dropLeaf(site);
     site.active = false;
     this.active.delete(site);
     for (const a of site.actors.list) { this.crowd.clearBubble(a); this.scene.remove(a.mesh); }
@@ -410,6 +414,11 @@ export class Homes {
       site.slot = slot;
       site.out = R.outdoorMember(this.members(site), site.idx, this.hour, this.rain);
       for (const a of A.owners.values()) { a.mesh.visible = false; this.crowd.clearBubble(a); }
+      if (sh.walk) {
+        for (const a of A.owners.values()) a.mesh.rotation.x = 0;
+        site.inside = R.insideMember(this.members(site), site.idx, this.hour, this.rain, site.out?.who);
+        if (site.inside) this.seatInside(site, this.owner(site, site.inside.who));
+      }
       if (site.out) {
         const a = this.owner(site, site.out.who);
         const spot = site.out.pose === 'sapu' ? sh.yard : sh.porch;
@@ -419,6 +428,7 @@ export class Homes {
         a.mesh.visible = true;
       }
     }
+    if (sh.walk && near) this.tickInside(site, dt);
     if (site.visiting) {
       const a = site.host;
       if (a) this.idle(a, dt, this.faceYaw(a, pl.pos));
@@ -448,6 +458,64 @@ export class Homes {
       const line = regionOf(placeId) && Math.random() < 0.25 ? localGreeting(placeId) : pick(H.OUTSIDE_IDLE[site.out.pose]);
       this.speak(a, line, 3.2);
     }
+  }
+
+  // ---------- Di dalam rumah panggung ----------
+  seatInside(site, a) {
+    const { pose, spot } = site.inside, it = site.it, k = a.p.look.scale || 1;
+    const at = this.pos(site, spot[0], spot[1], STILT.floor);
+    a.sitting = pose === 'duduk';
+    a.mesh.rotation.x = 0;
+    if (pose === 'tidur') {
+      // Berbaring di kasur, kepala ke dinding kanan.
+      this.place(a, { x: at.x, y: at.y + 0.42, z: at.z }, it.rot - Math.PI / 2);
+      a.mesh.rotation.order = 'YXZ';
+      a.mesh.rotation.x = -Math.PI / 2;
+    } else this.place(a, { ...at, y: at.y - (a.sitting ? 0.3 * k : 0) }, it.rot + (pose === 'masak' ? Math.PI : 0));
+    a.mesh.visible = true;
+  }
+
+  tickInside(site, dt) {
+    const pl = this.game.player, it = site.it, inside = site.inside;
+    const a = inside && this.owner(site, inside.who);
+    const here = !!this.world.roomAt(pl.pos.x, pl.pos.z, pl.pos.y);
+    if (a?.mesh.visible && !site.visiting) {
+      if (inside.pose === 'duduk') this.idle(a, dt, here ? this.faceYaw(a, pl.pos) : it.rot);
+      else if (inside.pose === 'masak') {
+        animatePerson(a.mesh, dt, 0);
+        a.mesh.userData.arms[1].rotation.x = -0.9 + Math.sin(this.time * 4 + site.idx) * 0.25;
+      }
+    }
+    if (!here) {
+      site.inT = 0;
+      if (dist(it, pl.pos) > 14) site.told = false;
+      return;
+    }
+    site.inT = (site.inT || 0) + dt;
+    if (site.told || site.visiting || site.inT < 1.2) return;
+    site.told = true;
+    const g = this.game, state = g.state;
+    if (!inside || !a) return g.ui.toast(pick(H.EMPTY_HOUSE));
+    if (inside.pose === 'tidur') return g.ui.toast(pick(H.SLEEPING_INSIDE));
+    const rap = site.agent ? rapportOf(state, site.agent) : R.homeRapport(state, site.id);
+    if (site.invitedUntil > this.time || rap >= 5) return this.speak(a, pick(H.WELCOME_IN), 4);
+    this.speak(a, pick(H.INTRUDER), 4.5);
+    state.rep = clampRep((state.rep ?? 50) - 2);
+    g.ui.toast('Masuk rumah orang tanpa diundang. Nama baikmu turun sedikit.');
+  }
+
+  // Pemain membuka atau menutup pintu sendiri, tanpa mengetok.
+  toggleDoor(site) {
+    const open = !site.leaf?.open;
+    this.swing(site, open);
+    if (!open) return;
+    const a = site.inside && this.owner(site, site.inside.who);
+    if (a?.mesh.visible && site.inside.pose !== 'tidur' && !(site.invitedUntil > this.time)) this.speak(a, pick(H.DOOR_OPENED_ON_HOST), 3.4);
+  }
+
+  async talkInside(site) {
+    const who = site.inside?.who;
+    if (who) await this.visit(site, who, { outside: true });
   }
 
   updateWarung(site, dt, near) {
@@ -688,6 +756,7 @@ export class Homes {
 
   // ---------- Pintu ----------
   openDoor(site) {
+    if (site.shape.walk) return this.swing(site, true);
     const L = site.shape.leaf, it = site.it;
     const g = new THREE.Group();
     g.position.set(it.x, it.y, it.z);
@@ -708,10 +777,71 @@ export class Homes {
   }
 
   closeDoor(site) {
+    if (site.shape?.walk) return this.swing(site, false);
     if (site.door) site.door.open = false;
   }
 
+  // Rumah panggung: daun pintu tetap ada selama rumah aktif, dan menutup celah dinding saat tertutup.
+  makeLeaf(site) {
+    const L = site.shape.leaf, it = site.it;
+    const g = new THREE.Group();
+    g.position.set(it.x, it.y, it.z);
+    g.rotation.y = it.rot;
+    const hinge = new THREE.Group();
+    hinge.position.set(-L.w / 2, L.y, L.z);
+    hinge.add(box(L.w, L.h, 0.07, L.color, L.w / 2, 0, 0));
+    hinge.add(box(0.1, 0.16, 0.12, 0xe5c15a, L.w - 0.18, -0.1, -0.06)); // gagang
+    g.add(hinge);
+    this.scene.add(g);
+    const open = !!site.doorOpen;
+    const leaf = { site, g, hinge, t: open ? 1 : 0, open, solid: false };
+    hinge.rotation.y = leaf.t * 1.7;
+    site.leaf = leaf;
+    this.leaves.add(leaf);
+    this.latch(leaf);
+    return leaf;
+  }
+
+  dropLeaf(site) {
+    const leaf = site.leaf;
+    this.scene.remove(leaf.g);
+    this.world.removeSolids(`pintu-${site.id}`);
+    this.leaves.delete(leaf);
+    site.leaf = null;
+    site.doorOpen = false;
+  }
+
+  // Pasang atau lepas penghalang di ambang pintu sesuai posisi daun.
+  latch(leaf) {
+    const shut = leaf.t < 0.4;
+    if (shut === leaf.solid) return;
+    leaf.solid = shut;
+    const { site } = leaf, it = site.it;
+    if (!shut) return this.world.removeSolids(`pintu-${site.id}`);
+    const c = Math.cos(it.rot), s = Math.sin(it.rot);
+    this.world.addSolids(`pintu-${site.id}`, doorSolids().map(([dx, dz, r, lo]) => ({ x: it.x + dx * c + dz * s, z: it.z - dx * s + dz * c, r, m: 'kayu', lo: it.y + lo })));
+  }
+
+  swing(site, open) {
+    const leaf = site.leaf || this.makeLeaf(site);
+    if (leaf.open !== open) this.game.audio.play('kayu', open ? 0.35 : 0.5);
+    leaf.open = site.doorOpen = open;
+    leaf.at = this.time;
+    return leaf;
+  }
+
   updateDoors(dt) {
+    const p = this.game.player.pos;
+    for (const d of this.leaves) {
+      // Pintu yang ditinggal pergi akan ditutup penghuni.
+      if (d.open && !d.site.visiting && dist(d.site.it, p) > 22 && this.time - (d.at || 0) > 20) this.swing(d.site, false);
+      const to = d.open ? 1 : 0;
+      if (d.t !== to) {
+        d.t = Math.max(0, Math.min(1, d.t + (d.open ? dt * 1.8 : -dt * 1.5)));
+        d.hinge.rotation.y = d.t * 1.7;
+        this.latch(d);
+      }
+    }
     for (const d of this.doors) {
       d.t = Math.max(0, Math.min(1, d.t + (d.open ? dt * 1.8 : -dt * 1.5)));
       d.hinge.rotation.y = d.t * 1.7;
@@ -737,8 +867,20 @@ export class Homes {
       if (s.visiting || !s.actors) continue;
       const A = s.actors;
       if (s.kind === 'rumah') {
-        const k = R.toWorld(s.it, s.shape.knock[0], s.shape.knock[1]);
-        offer(dist(k, p), s.shape.knockR || 2.4, ['E', s.knocks && this.time - s.knockAt < 25 ? 'Ketok pintu lagi' : 'Ketok pintu', () => this.knock(s)]);
+        const sh = s.shape, label = s.knocks && this.time - s.knockAt < 25 ? 'Ketok pintu lagi' : 'Ketok pintu';
+        if (sh.walk) {
+          // Rumah panggung: dari tanah mengetok di kaki tangga; di serambi bisa membuka pintu sendiri.
+          const up = Math.abs(p.y - (s.it.y + STILT.floor)) < 0.9;
+          if (up) {
+            offer(dist(R.toWorld(s.it, 0, STILT.front + 0.6), p), 2.3, ['E', s.leaf?.open ? 'Tutup pintu' : 'Buka pintu', () => this.toggleDoor(s)]);
+            if (!s.leaf?.open) offer(dist(R.toWorld(s.it, 0, STILT.porchEnd + 0.3), p), 1.2, ['E', label, () => this.knock(s)]);
+          } else offer(dist(R.toWorld(s.it, sh.knock[0], sh.knock[1]), p), sh.knockR, ['E', label, () => this.knock(s)]);
+          const ins = s.inside && this.owner(s, s.inside.who);
+          if (ins?.mesh.visible && s.inside.pose !== 'tidur' && up) offer(dist(ins.mesh.position, p), 2.8, ['E', `Ngobrol dengan ${this.hostName(s, s.inside.who)}`, () => this.talkInside(s)]);
+        } else {
+          const k = R.toWorld(s.it, sh.knock[0], sh.knock[1]);
+          offer(dist(k, p), sh.knockR || 2.4, ['E', label, () => this.knock(s)]);
+        }
         if (s.out && !s.agent) {
           const a = this.owner(s, s.out.who);
           if (a.mesh.visible) offer(dist(a.mesh.position, p), 2.8, ['E', `Ngobrol dengan ${this.hostName(s, s.out.who)}`, () => this.visit(s, s.out.who, { outside: true })]);
@@ -949,6 +1091,7 @@ export class Homes {
       if (R.welcomesIn(profile, rap, this.effectiveRep())) {
         await ui.dialog([[T.ME, 'Boleh numpang duduk sebentar? Capek di jalan.'], [name, pick(H.INVITE_IN), as], [name, pick(H.SNACK), as]]);
         state.hour = (state.hour + 0.5) % 24;
+        site.invitedUntil = this.time + 600;
         const secs = this.buffSeconds(90);
         pl.boost = Math.max(pl.boost || 0, secs);
         this.gainRapport(site, 1);

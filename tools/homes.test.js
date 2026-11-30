@@ -232,6 +232,9 @@ test('simulasi runtime Homes + Solids: ketok pintu rumah, warung, warung cerita,
     shops: [{ x: PLACES[0].x + 24, z: PLACES[0].z + 10, bx: PLACES[0].x + 20, bz: PLACES[0].z + 10, rot: 0, name: 'Warung Bu Ratna', place: 'balam' }],
     y: (x, z) => terrain.height(x, z),
     ground: (x, z) => terrain.height(x, z),
+    addSolids() {},
+    removeSolids() {},
+    roomAt: () => null,
     resolve: () => false,
   };
   const crowd = { agents: [], say: (a, text) => { a.bubble = { text }; }, clearBubble: (a) => { a.bubble = null; } };

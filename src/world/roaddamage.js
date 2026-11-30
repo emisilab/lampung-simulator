@@ -4,6 +4,41 @@ import { ROAD_SPECS } from './geo.js';
 
 export const SMOOTH = 0, CRACKED = 1, BROKEN = 2, DIRT = 3;
 
+const MIN_RUN = 10; // ruas dengan kondisi sama minimal sepanjang ini (±40 m), tidak ada tambalan sekilas
+const RAMP = 3; // jalan memburuk bertahap: tiap tingkat kerusakan membentang minimal sepanjang ini
+
+// Jalan aspal tidak mendadak berganti jadi tanah atau bolong-bolong. Kondisinya berubah pelan:
+// mulus -> retak -> rusak -> tanah, dan tiap kondisi bertahan cukup panjang. Jalan lintas tidak pernah berupa tanah.
+export function refineLevels(list, kind) {
+  const out = list.map((l) => (kind === 'lintas' && l === DIRT ? BROKEN : l));
+  const runs = () => {
+    const r = [];
+    out.forEach((l, i) => (r.length && r[r.length - 1].level === l ? (r[r.length - 1].end = i) : r.push({ level: l, start: i, end: i })));
+    return r;
+  };
+  // 1. Ruas yang terlalu pendek melebur ke tetangga yang lebih panjang.
+  for (let guard = 0; guard < 400; guard++) {
+    const r = runs();
+    const k = r.findIndex((x) => x.end - x.start + 1 < MIN_RUN);
+    if (k < 0 || r.length < 2) break;
+    const a = r[k - 1], b = r[k + 1], x = r[k];
+    const into = !a ? b : !b ? a : a.end - a.start >= b.end - b.start ? a : b;
+    for (let i = x.start; i <= x.end; i++) out[i] = into.level;
+  }
+  // 2. Loncatan lebih dari satu tingkat diberi tahap peralihan di sisi yang lebih baik.
+  const r = runs();
+  for (let k = 0; k + 1 < r.length; k++) {
+    const a = r[k], b = r[k + 1];
+    const better = a.level < b.level ? a : b, worse = better === a ? b : a;
+    if (worse.level - better.level < 2) continue;
+    for (let d = 0; d < RAMP * (worse.level - better.level - 1); d++) {
+      const at = better === a ? a.end - d : b.start + d;
+      out[at] = worse.level - 1 - Math.floor(d / RAMP);
+    }
+  }
+  return out;
+}
+
 export function planDamage(roads, zones) {
   const rand = rng(20231);
   const holes = [], patches = [], stretches = [], levels = [];
@@ -14,7 +49,7 @@ export function planDamage(roads, zones) {
     const holeSpan = isDesa ? 2.4 : Math.min(7.2, (half - 0.8) * 1.6);
     const patchSpan = isDesa ? 2.0 : Math.min(6.0, (half - 0.9) * 1.35);
 
-    const list = road.map((p, i) => {
+    const raw = road.map((p, i) => {
       // Ruas pertama keluar kota sengaja rusak supaya langsung terasa.
       if (ri === 0 && i < 34) return SMOOTH;
       if (ri === 0 && i <= 62) return BROKEN;
@@ -28,6 +63,7 @@ export function planDamage(roads, zones) {
       if (n > 0.665 && rural) return DIRT;
       return n > 0.555 ? BROKEN : n > 0.44 ? CRACKED : SMOOTH;
     });
+    const list = refineLevels(raw, spec?.kind);
     levels.push(list);
     let prev = SMOOTH;
     for (let i = 3; i < road.length - 3; i++) {

@@ -83,7 +83,7 @@ test('jalan rusak: ada ruas mulus dan parah, lubang tidak keluar badan jalan', (
   const all = plan.levels.flat();
   const share = (v) => all.filter((l) => l === v).length / all.length;
   assert.ok(share(2) > 0.12 && share(2) < 0.6, `ruas parah ${share(2).toFixed(2)}`);
-  assert.ok(share(3) > 0.05 && share(3) < 0.3, `ruas tanah ${share(3).toFixed(2)}`);
+  assert.ok(share(3) > 0.02 && share(3) < 0.3, `ruas tanah ${share(3).toFixed(2)}`);
   assert.ok(share(0) > 0.12, `ruas mulus ${share(0).toFixed(2)}`);
   assert.ok(plan.holes.length > 80, `lubang ${plan.holes.length}`);
   for (const h of plan.holes)

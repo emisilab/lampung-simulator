@@ -25,6 +25,7 @@ export class Player {
     this.side = 0; // kecepatan menyamping (tergelincir)
     this.vy = 0;
     this.grounded = true;
+    this.indoors = false;
     this.mode = 'foot';
     this.boost = 0;
     this.jumpBoost = 0;
@@ -338,7 +339,7 @@ export class Player {
     const halfL = this.mode === 'motor' ? this.spec.halfL : 0;
     const s = Math.sin(this.heading), c = Math.cos(this.heading);
     for (const offset of hullOffsets(halfL, radius))
-      yield* this.world.contacts({ x: this.pos.x + s * offset, z: this.pos.z + c * offset }, radius);
+      yield* this.world.contacts({ x: this.pos.x + s * offset, y: this.pos.y, z: this.pos.z + c * offset }, radius);
   }
 
   // Dipanggil saat membentur sesuatu dengan kecepatan tegak lurus `speed`.
@@ -381,7 +382,8 @@ export class Player {
       this.vy = (this.jumpBoost > 0 ? 5.6 : 3.7) * this.mods.jumpMul; // lompat sekitar 0,7 m
       this.grounded = false;
     }
-    const floor = Math.max(this.world.ground(this.pos.x, this.pos.z), -0.75);
+    // Pejalan kaki yang sudah di atas boleh berdiri di tangga, serambi, dan lantai rumah panggung.
+    const floor = Math.max(this.world.ground(this.pos.x, this.pos.z, this.pos.y), -0.75);
     this.vy -= G * dt;
     this.pos.y += this.vy * dt;
     // Tempel ke tanah saat berjalan menurun.
@@ -390,6 +392,7 @@ export class Player {
       this.vy = 0;
       this.grounded = true;
     } else this.grounded = false;
+    this.indoors = !!this.world.roomAt(this.pos.x, this.pos.z, this.pos.y);
   }
 
   grade() {
@@ -600,7 +603,9 @@ export class CameraRig {
     else if (player.mode === 'foot' && idleDrag && player.speed > 1 && input.axis().y >= 0)
       this.yaw = angleDamp(this.yaw, player.heading, 0.9, dt);
 
-    const dist = (player.mode === 'foot' ? 6.2 : player.mode === 'motor' ? player.spec.camera : 12) * this.zoom;
+    // Di dalam rumah kamera merapat supaya tidak menembus dinding dan atap.
+    this.close = damp(this.close ?? 1, player.indoors && player.mode === 'foot' ? 0.38 : 1, 6, dt);
+    const dist = (player.mode === 'foot' ? 6.2 : player.mode === 'motor' ? player.spec.camera : 12) * this.zoom * this.close;
     const goal = new THREE.Vector3(player.pos.x, player.pos.y + (player.mode === 'boat' ? 1.8 : 1.45), player.pos.z);
     if (this.snap) this.target.copy(goal);
     else this.target.lerp(goal, 1 - Math.exp(-16 * dt));
@@ -613,6 +618,7 @@ export class CameraRig {
       this.target.z - Math.cos(this.yaw) * cp * dist,
     );
     want.y = Math.max(want.y, this.world.ground(want.x, want.z) + 0.8, 0.8);
+    if (player.indoors && player.mode === 'foot') want.y = Math.min(want.y, player.pos.y + 2.3); // di bawah langit-langit
     this.camera.position.copy(want);
     this.camera.lookAt(this.target);
     if (this.shake > 0.01) {
