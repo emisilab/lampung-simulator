@@ -15,6 +15,7 @@ export class UI {
     this.audio = audio;
     this.voice = voice;
     this.autoNext = true;
+    this.playerName = 'Kamu';
     this.layer = $('#modal');
     this.stack = null; // modal aktif
     this.cache = {};
@@ -104,8 +105,9 @@ export class UI {
       const render = async () => {
         const [name, line, as] = lines[i];
         const mine = ++turn;
-        who.textContent = name;
-        who.dataset.me = name === 'Kamu';
+        const isMe = name === 'Kamu';
+        who.textContent = isMe ? (this.playerName || 'Kamu') : name;
+        who.dataset.me = isMe;
         shown = 0;
         text.textContent = '';
         clearTimeout(auto);
@@ -154,8 +156,9 @@ export class UI {
         picked = v;
         this.close();
       };
+      const label = who === 'Kamu' ? (this.playerName || 'Kamu') : who;
       this.open(
-        h('div', { class: 'dialog' }, h('div', { class: 'who' }, who), h('p', {}, line),
+        h('div', { class: 'dialog' }, h('div', { class: 'who', 'data-me': String(who === 'Kamu') }, label), h('p', {}, line),
           h('div', { class: options.length > 3 ? 'row stack' : 'row' }, options.map((o, i) => h('button', { onclick: () => pick(o.value) }, `${i + 1}. ${o.label}`)))),
         {
           kind: 'low',

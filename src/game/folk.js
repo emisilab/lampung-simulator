@@ -4,6 +4,7 @@ import { place } from '../world/geo.js';
 import { QUESTS, TOWNSFOLK_LINES } from './content.js';
 import * as T from './talk.js';
 import { ASK, TALK, COMMON } from './talk-npc.js';
+import { regionOf, localGreeting, localTopics } from './local-rules.js';
 import { rapportTier, tagName, joinVerdict, compass, distanceWords } from './npc-rules.js';
 import { isNight } from './street-rules.js';
 import { REP_EVENT, clampRep } from './vehicle-rules.js';
@@ -24,6 +25,8 @@ export function greetingFor(state, a) {
   if (rep < 25) return pick(COMMON.bad);
   if (rap >= 5) return pick(COMMON.friend);
   if (rap >= 2) return pick(COMMON.known);
+  // Sebagian warga menyapa dengan bahasa daerahnya sendiri.
+  if (regionOf(a.p.place) && Math.random() < 0.4) return localGreeting(a.p.place);
   return pick(TALK[a.p.arch].greet);
 }
 
@@ -36,7 +39,9 @@ function news(state, a) {
     const q = pick(open);
     return `Katanya ${q.npc.name} di ${place(q.place).name} lagi butuh bantuan: ${q.title}. Kalau lewat sana, mampirlah.`;
   }
-  if (roll < 0.5) return `Saya sih lagi memikirkan ${a.p.worry}. Kalau hobi, ya ${a.p.hobby}.`;
+  const local = localTopics(a.p.place, a.p.arch);
+  if (local.length && roll < 0.72) return pick(local);
+  if (roll < 0.82) return `Saya sih lagi memikirkan ${a.p.worry}. Kalau hobi, ya ${a.p.hobby}.`;
   return pick(t.news);
 }
 
@@ -55,7 +60,7 @@ async function service(game, a) {
   if (a.helpedAt && now - a.helpedAt < 60) return 'Tadi kan sudah dibantu. Sebentar, ya.';
   const done = (text) => {
     a.helpedAt = now;
-    bump(state, a);
+    bump(state, a, pl.mods?.rapportGain ?? 1);
     persist();
     return text;
   };
@@ -63,7 +68,7 @@ async function service(game, a) {
   switch (role) {
     case 'montir': {
       if (pl.tire >= 100) return 'Ban kamu sehat. Cuma motor yang rewel kalau dikasih kopi, ya.';
-      const cost = rap >= 5 ? 0 : 6000;
+      const cost = rap >= 5 ? 0 : Math.round((6000 * (pl.mods?.repairPriceMul ?? 1)) / 500) * 500;
       if (state.money < cost) return 'Uangnya kurang. Datang lagi kalau sudah ada.';
       state.money -= cost;
       pl.tire = 100;
@@ -74,18 +79,21 @@ async function service(game, a) {
       return done('Sudah. Dikencangin juga bautnya. Jangan ngebut di lubang, ya.');
     }
     case 'dagang': {
-      if (state.money < 5000) return 'Uangnya kurang. Utang dulu juga boleh, tapi saya catat.';
-      state.money -= 5000;
-      pl.boost = Math.max(pl.boost, 40);
+      const cost = Math.round((5000 * (pl.mods?.priceMul ?? 1)) / 500) * 500;
+      if (state.money < cost) return 'Uangnya kurang. Utang dulu juga boleh, tapi saya catat.';
+      state.money -= cost;
+      const secs = Math.round(40 * (pl.mods?.buffDurationMul ?? 1));
+      pl.boost = Math.max(pl.boost, secs);
       audio.play('coin');
-      ui.toast('Gorengan dan kopi: -Rp5.000, tenaga naik 40 detik.', 'good');
+      ui.toast(`Gorengan dan kopi: -${money(cost)}, tenaga naik ${secs} detik.`, 'good');
       return done('Nih, masih hangat. Habis ini kuat naik gunung.');
     }
     case 'bekal': {
       if (rap < 2) return 'Kita belum akrab, Nak. Ngobrol dulu beberapa kali, baru saya bawakan bekal.';
-      pl.boost = Math.max(pl.boost, 35);
+      const secs = Math.round(35 * (pl.mods?.buffDurationMul ?? 1));
+      pl.boost = Math.max(pl.boost, secs);
       audio.play('ok');
-      ui.toast('Bekal dari rumah: tenaga naik 35 detik.', 'good');
+      ui.toast(`Bekal dari rumah: tenaga naik ${secs} detik.`, 'good');
       return done('Sudah, dimakan. Jangan sampai kurus, nanti ibumu mengira saya yang salah.');
     }
     case 'penunjuk':
@@ -164,7 +172,7 @@ export async function chatAgent(game, a) {
       const fee = game.rides.fee(vehicle.kind);
       await game.rides.lend(vehicle, fee, a);
     }
-    bump(state, a);
+    bump(state, a, game.player.mods?.rapportGain ?? 1);
     game.persist();
   } finally {
     a.talking = false;
@@ -176,7 +184,7 @@ async function invite(game, a, name, as) {
   const { state, ui, crew } = game;
   const t = TALK[a.p.arch];
   const verdict = joinVerdict(a.p, {
-    rep: state.rep ?? 50, rapport: rapportOf(state, a), crew: crew.size, hour: state.hour, activity: a.act, night: isNight(state.hour),
+    rep: (state.rep ?? 50) + (game.player.mods?.effectiveRepBonus ?? 0), rapport: rapportOf(state, a), crew: crew.size, hour: state.hour, activity: a.act, night: isNight(state.hour),
   });
   await ui.dialog([[T.ME, ASK.join]]);
   if (!verdict.ok) {

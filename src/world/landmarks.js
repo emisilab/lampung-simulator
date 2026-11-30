@@ -26,6 +26,41 @@ export function label(text, { size = 1, bg = '#7a1f1f', fg = '#ffe7a3' } = {}) {
   return sprite;
 }
 
+// Papan petunjuk jarak hijau seperti di jalan raya. rows: [nama tujuan, jarak].
+export function roadSign(rows) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 70 + rows.length * 78;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0f6b3c';
+  g.fillRect(0, 0, c.width, c.height);
+  g.strokeStyle = '#f4f6f2';
+  g.lineWidth = 8;
+  g.strokeRect(10, 10, c.width - 20, c.height - 20);
+  g.fillStyle = '#f4f6f2';
+  g.textBaseline = 'middle';
+  rows.forEach(([name, dist], i) => {
+    const y = 66 + i * 78;
+    g.font = '700 46px "Avenir Next", "Helvetica Neue", sans-serif';
+    g.textAlign = 'left';
+    g.fillText(name, 36, y, 300);
+    g.textAlign = 'right';
+    g.fillText(dist, 476, y, 130);
+  });
+  g.font = '500 24px "Avenir Next", "Helvetica Neue", sans-serif';
+  g.textAlign = 'center';
+  g.fillText('perkiraan jarak asli', 256, c.height - 30);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const w = 3.2, h = (w * c.height) / c.width;
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map: tex }));
+  face.position.set(0, 2.2 + h / 2, 0.06);
+  const sign = group(face, box(w + 0.1, h + 0.1, 0.08, 0x6b7078, 0, 2.2 + h / 2, 0));
+  for (const x of [-1.2, 1.2]) sign.add(cyl(0.08, 0.09, 2.4 + h, 0x8b9096, x, (2.4 + h) / 2, -0.1, 6));
+  return sign;
+}
+
 function gableRoof(w, d, h, color) {
   const s = new THREE.Shape();
   s.moveTo(-w / 2, 0);

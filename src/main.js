@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import './style.css';
 import { World } from './world/world.js';
 import { Sky } from './world/sky.js';
+import { ENV, updateEnvironment } from './world/shading.js';
+import { Effects } from './world/fx.js';
+import { updateAtmosphere } from './actors/atmosphere.js';
 import { Weather } from './world/weather.js';
 import { place } from './world/geo.js';
 import { Input } from './core/input.js';
@@ -16,6 +19,8 @@ import { DIFFICULTY, TIMES, WEATHERS, SEASONS, difficulty, season, timeName } fr
 import { UI, h } from './ui/ui.js';
 import { GameMap } from './ui/map.js';
 import { buildPustaka } from './ui/pustaka.js';
+import { buildCustomizer } from './ui/customizer.js';
+import { characterMods, statBudget, normalizeCharacter, PRESETS } from './game/character.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#view');
@@ -27,6 +32,9 @@ try {
   $('#loading').textContent = 'Kartu grafis tidak bisa memulai WebGL. Coba tutup aplikasi lain lalu buka lagi.';
   throw err;
 }
+// Tone mapping sinematik: terang tidak mudah memutih dan bayangan tetap berisi.
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.18;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -37,7 +45,7 @@ const voice = new Voice(audio);
 const ui = new UI(audio, voice);
 const input = new Input(canvas);
 
-let world, sky, weather, baseFog = 600, player, rig, life, game, map, state;
+let world, sky, weather, effects, baseFog = 600, player, rig, life, game, map, state;
 let mode = 'title';
 let paused = false;
 let elapsed = 0;
@@ -67,6 +75,7 @@ function applySettings() {
   player.rules = difficulty(s);
   if (TIMES[s.time]?.hour != null) state.hour = TIMES[s.time].hour;
   sky.sun.castShadow = q.shadows;
+  ENV.uDetail.value = q.detail > 200 ? 1 : 0;
   world.scenery.shadows = q.shadows;
   world.scenery.detailRange = q.detail;
   baseFog = q.fog;
@@ -95,6 +104,7 @@ function build() {
   world = new World(scene);
   sky = new Sky(scene);
   weather = new Weather(scene, world, sky);
+  effects = new Effects(scene);
   map = new GameMap(world);
   player = new Player(world, scene);
   rig = new CameraRig(camera, world);
@@ -104,8 +114,12 @@ function build() {
 function startPlay(fresh) {
   if (fresh) {
     const settings = state.settings;
-    state = { ...freshState(), settings };
-    state.money = difficulty(settings).startMoney;
+    const character = normalizeCharacter(state.character);
+    const wardrobe = Array.isArray(state.wardrobe) ? state.wardrobe : [];
+    const mods = characterMods(character);
+    state = { ...freshState(), settings, character, wardrobe, hat: character.look.hat };
+    state.money = difficulty(settings).startMoney + mods.startMoneyBonus;
+    state.rep = Math.min(100, 50 + mods.startRepBonus);
   }
   game = new Game({ world, scene, player, rig, life, ui, audio, voice, map, state, persist, snapshot });
   // Pemain baru langsung menghadap Tamong.
@@ -123,7 +137,7 @@ function startPlay(fresh) {
   persist();
   if (state.stage === 'intro') {
     ui.banner('Bandar Lampung', 'Tamong menunggu di depan Nuwo Sesat');
-    ui.toast('Jalan: WASD · Lari: Shift · Ngobrol: E · Motor: F · Bantuan: H', 'good');
+    ui.toast('Jalan: WASD · Lari: Shift · Ngobrol: E · Motor: F · Karakter: C · Bantuan: H', 'good');
   }
 }
 
@@ -170,9 +184,9 @@ function modePicker(onChange) {
 function helpBody() {
   const rows = [
     ['W A S D / panah', 'Jalan, gas, rem, belok'], ['Shift', 'Lari / tambah gas'], ['Spasi', 'Lompat / rem tangan'],
-    ['E', 'Ngobrol, jajan, naik perahu'], ['F', 'Naik/turun kendaraan, panggil motor, cegat kendaraan di jalan, turun perahu'], ['Geser trackpad / mouse', 'Putar kamera (klik tahan lalu geser)'],
+    ['E', 'Ketok pintu rumah, ngobrol warga/petugas, jajan warung/toko, servis bengkel, isi bensin, naik perahu'], ['F', 'Naik/turun kendaraan, panggil motor, cegat kendaraan di jalan, turun perahu'], ['Geser trackpad / mouse', 'Putar kamera (klik tahan lalu geser)'],
     ['Q dan R', 'Putar kamera lewat keyboard'], ['Scroll dua jari', 'Perbesar dan perkecil'], ['M', 'Peta, info daerah, dan lompat cepat'],
-    ['J', 'Buku petualangan'], ['L', 'Pustaka Lampung (ensiklopedia, kamus, dan kuis)'], ['P', 'Foto'], ['B', 'Panggil tukang tambal ban atau antar bensin'], ['G', 'Rombongan teman jalan dan nama baik'], ['K', 'Klakson (minta tolong saat dikejar)'], ['T', 'Ganti waktu: pagi, siang, sore, malam'], ['Esc', 'Jeda dan pengaturan'],
+    ['J', 'Buku petualangan'], ['C', 'Studio kustomisasi karakter, atribut, bakat, & Si Jalu'], ['L', 'Pustaka Lampung (ensiklopedia, kamus, dan kuis)'], ['P', 'Foto'], ['B', 'Panggil tukang tambal ban atau antar bensin'], ['G', 'Rombongan teman jalan dan nama baik'], ['K', 'Klakson (minta tolong saat dikejar)'], ['T', 'Ganti waktu: pagi, siang, sore, malam'], ['Esc', 'Jeda dan pengaturan'],
   ];
   return h('div', { class: 'keys' }, rows.map(([k, d]) => h('div', {}, h('kbd', {}, k), h('span', {}, d))));
 }
@@ -188,11 +202,14 @@ function openPustaka(opts = {}) {
     onQuizReward: (q) => {
       state.quizSolved ||= [];
       if (state.quizSolved.includes(q.id)) return;
+      const prevBudget = statBudget(state);
       state.quizSolved.push(q.id);
       if (mode === 'play') {
-        state.money += 2000;
+        const prize = Math.round((2000 * (player.mods?.rewardMul ?? 1)) / 100) * 100;
+        state.money += prize;
         audio.play('coin');
-        ui.toast('Kuis Pustaka Lampung benar: +Rp2.000', 'good');
+        ui.toast(`Kuis Pustaka Lampung benar: +${rupiah(prize)}`, 'good');
+        game?.notifyBudgetGain(prevBudget);
         persist();
       } else if (load()) {
         save(state);
@@ -200,6 +217,40 @@ function openPustaka(opts = {}) {
     },
   });
   modal(ui.panel('Pustaka Lampung — Knowledge Base', node, { wide: true }), ['KeyL']);
+}
+
+function openCustomizer(onDone) {
+  const studio = buildCustomizer({
+    state,
+    onApply: (char, { silent = false } = {}) => {
+      state.character = normalizeCharacter(char, state);
+      state.hat = state.character.look.hat;
+      if (game) game.syncCharacter();
+      else {
+        player.applyCharacter(state.character);
+        ui.playerName = state.character.name || 'Kamu';
+      }
+      if (mode === 'play') persist();
+      else if (load()) save(state);
+      if (!silent) {
+        audio.play('ok');
+        ui.toast(`Karakter "${state.character.name}" & Si Jalu diperbarui!`, 'good');
+        onDone?.();
+      }
+    },
+    onWardrobeChange: () => {
+      if (mode === 'play') persist();
+      else if (load()) save(state);
+    },
+    onClose: () => ui.close(),
+  });
+  ui.open(ui.panel('Studio Karakter & Si Jalu', studio.node, { wide: true }), {
+    onKey: (c) => (c === 'Escape' || c === 'KeyC') && ui.close(),
+    onClose: () => {
+      studio.dispose();
+      onDone?.();
+    },
+  });
 }
 
 function openMap() {
@@ -263,6 +314,7 @@ function openPause() {
     toggle('Dialog lanjut otomatis', 'autoNext', [true, false], ['ya', 'tidak']),
     toggle('Grafis', 'quality', ['tinggi', 'sedang', 'hemat'], ['tinggi', 'sedang', 'hemat baterai']),
     toggle('Begal malam', 'begal', [true, false], ['ada (tanpa kekerasan)', 'dimatikan']),
+    h('button', { onclick: () => openCustomizer() }, 'Kustomisasi Karakter & Si Jalu (C)'),
     h('button', { onclick: () => openPustaka() }, 'Pustaka Lampung (L)'),
     h('button', { onclick: openHelp }, 'Cara main'),
     h('button', {
@@ -295,8 +347,22 @@ function titleScreen() {
       startPlay(true);
     },
   }, saved ? 'Main dari awal' : 'Mulai petualangan');
+  const customBtn = h('button', {
+    onclick: () => {
+      audio.unlock();
+      openCustomizer(() => updateCustomBtn());
+    },
+  });
+  const updateCustomBtn = () => {
+    const c = normalizeCharacter(state.character, state);
+    const presetName = PRESETS.find((p) => p.id === c.preset)?.name;
+    const tag = c.name !== 'Kamu' ? c.name : presetName || 'Kustom';
+    customBtn.textContent = `Kustom Karakter & Si Jalu (${tag})`;
+  };
+  updateCustomBtn();
   buttons.push(
     startNew,
+    customBtn,
     h('button', { onclick: () => { audio.unlock(); openPustaka(); } }, 'Pustaka Lampung (Knowledge Base)'),
     h('button', { onclick: () => { audio.unlock(); openHelp(); } }, 'Cara main'),
   );
@@ -307,6 +373,9 @@ function titleScreen() {
 
 // ---------- Loop ----------
 function hud(target) {
+  const cname = state.character?.name || 'Kamu';
+  ui.show('#char-tag', cname !== 'Kamu');
+  if (cname !== 'Kamu') ui.set('#char-tag', cname);
   ui.set('#money', rupiah(state.money));
   const hh = Math.floor(state.hour), mm = Math.floor((state.hour % 1) * 6) * 10;
   const seasonTag = state.settings.weather === 'otomatis' ? ` · ${season(state.settings).shortName}` : '';
@@ -338,6 +407,8 @@ function step(dt) {
     camera.position.set(s.x + Math.sin(a) * 62, world.y(s.x, s.z) + 24, s.z - 16 + Math.cos(a) * 62);
     camera.lookAt(s.x, world.y(s.x, s.z) + 13, s.z - 16);
     sky.update(17.1, new THREE.Vector3(s.x, 0, s.z), dt);
+    updateEnvironment(elapsed, dt, sky, { wet: 0, rain: 0, cloud: 0.3 });
+    sky.skyUniforms.uCover.value = 0.3;
     world.cull(s, scene.fog.far, 1);
     world.update(dt, elapsed);
     audio.tickMusic(false);
@@ -349,6 +420,7 @@ function step(dt) {
     else if (code === 'Escape') openPause();
     else if (code === 'KeyM') openMap();
     else if (code === 'KeyJ' || code === 'Tab') openJournal();
+    else if (code === 'KeyC') openCustomizer();
     else if (code === 'KeyL') openPustaka();
     else if (code === 'KeyH') openHelp();
     else if (code === 'KeyP') game.takePhoto();
@@ -381,7 +453,11 @@ function step(dt) {
     rig.update(dt, ui.busy ? { dragX: 0, dragY: 0, wheel: 0, down: () => false, axis: () => ({ x: 0, y: 0 }), lastDrag: input.lastDrag } : input, player, performance.now() / 1000);
     sky.update(state.hour, player.pos, dt);
     weather.update(dt, { camera, player, hour: state.hour, scene, baseFog, onThunder: () => audio.play('thunder'), running: !ui.busy });
+    updateEnvironment(elapsed, dt, sky, weather);
     player.wet = weather.wet;
+    player.rain = weather.rain;
+    updateAtmosphere(dt, { effects, player, life, weather, world, throttle: controls.axis().y > 0 ? 1 : 0 });
+    effects.update(dt, (x, z) => world.ground(x, z), renderer.domElement.height, camera.fov, 1 - sky.night * 0.65);
     audio.rain(weather.rain);
     world.cull(player.pos, scene.fog.far, 1);
     world.update(dt, elapsed);
@@ -435,7 +511,7 @@ setTimeout(() => {
     if (import.meta.env.DEV) {
       window.__debug = {
         get game() { return game; }, get state() { return state; }, get fps() { return fps; },
-        world, player, rig, renderer, scene, ui, life, weather, camera, sky, input,
+        world, player, rig, renderer, scene, ui, life, weather, camera, sky, input, effects,
         // Jalankan simulasi manual (berguna saat tab tidak terlihat).
         tick(n = 1, dt = 1 / 60) { for (let i = 0; i < n; i++) { step(dt); input.endFrame(); } renderer.render(scene, camera); },
       };

@@ -369,7 +369,86 @@ const drying = (tarp, a, b) => make((k) => {
   for (let i = 0; i < 60; i++) k.box(0.14, 0.05, 0.14, i % 3 ? a : b, ((i * 37) % 17) / 10 - 0.8, 0.2, ((i * 53) % 31) / 10 - 1.5, 0, i);
 });
 
+// Meja lapak beratap yang dipakai bersama. Depan menghadap +Z (ke jalan).
+function stand(k, roof) {
+  for (const x of [-1.1, 1.1]) {
+    k.box(0.09, 2.15, 0.09, 0x6e4a2c, x, 1.07, -0.55);
+    k.box(0.09, 1.85, 0.09, 0x6e4a2c, x, 0.92, 0.55);
+  }
+  k.box(2.65, 0.07, 1.6, roof, 0, 2.08, 0, 0.17);
+  k.box(2.2, 0.09, 0.85, 0x9c7445, 0, 0.82, 0.12);
+  for (const x of [-0.95, 0.95]) k.box(0.1, 0.8, 0.7, 0x7a5532, x, 0.4, 0.12);
+}
+
 export const DETAILS = {
+  lapakNanas: make((k) => {
+    stand(k, 0xc9a45c);
+    for (let i = 0; i < 8; i++) {
+      const x = -0.84 + (i % 4) * 0.56, z = i > 3 ? -0.08 : 0.32, y = 1.03;
+      k.cyl(0.13, 0.15, 0.34, 0xe0a020, x, y, z, 7);
+      k.cone(0.11, 0.24, 0x3f7a2c, x, y + 0.28, z, 5);
+    }
+    for (let i = 0; i < 5; i++) k.cyl(0.14, 0.16, 0.34, 0xc98a18, -1 + i * 0.5, 0.17, 0.92, 7);
+  }),
+  lapakKeripik: make((k) => {
+    stand(k, 0xc8322b);
+    for (let i = 0; i < 12; i++) k.box(0.26, 0.34, 0.14, i % 3 ? 0xf0c43a : 0xe8862a, -0.9 + (i % 6) * 0.36, 1.05, i > 5 ? -0.05 : 0.34, -0.12);
+    for (let i = 0; i < 7; i++) k.box(0.22, 0.3, 0.1, 0xf4d35e, -0.9 + i * 0.3, 1.72, 0.55);
+    k.box(2.2, 0.03, 0.03, 0x3a3f47, 0, 1.9, 0.55);
+  }),
+  lapakKopi: make((k) => {
+    stand(k, 0x4f6b3a);
+    for (const x of [-0.72, 0, 0.72]) {
+      k.cyl(0.27, 0.23, 0.36, 0xc7b183, x, 1.05, 0.12, 8);
+      k.cyl(0.24, 0.24, 0.05, x ? 0x3a2012 : 0x8c2f22, x, 1.25, 0.12, 8);
+    }
+    k.cyl(0.3, 0.26, 0.55, 0xb59c6c, -0.75, 0.28, 0.9, 8);
+    k.box(0.28, 0.3, 0.28, 0x8b8f94, 0.85, 1.02, -0.2);
+  }),
+  lapakPisang: make((k) => {
+    stand(k, 0x2f6b8f);
+    for (const x of [-0.75, 0, 0.75]) {
+      k.cyl(0.03, 0.03, 0.8, 0x5a6b2a, x, 1.55, 0.5);
+      for (let i = 0; i < 12; i++) k.box(0.07, 0.24, 0.07, x ? 0xe8c832 : 0x8fae34, x + Math.cos(i * 1.57) * 0.13, 1.72 - Math.floor(i / 4) * 0.21, 0.5 + Math.sin(i * 1.57) * 0.13, 0.3);
+    }
+    for (let i = 0; i < 10; i++) k.box(0.1, 0.09, 0.34, 0xe8c832, -0.9 + i * 0.2, 0.92, 0.12, 0, 0.3);
+  }),
+  lapakLada: make((k) => {
+    stand(k, 0x7a5532);
+    for (let i = 0; i < 4; i++) {
+      k.cyl(0.22, 0.2, 0.3, 0xc7b183, -0.82 + i * 0.55, 1.02, 0.12, 8);
+      k.cyl(0.2, 0.2, 0.05, i % 2 ? 0x22180f : 0x4a3a24, -0.82 + i * 0.55, 1.19, 0.12, 8);
+    }
+  }),
+  rakIkan: make((k) => {
+    for (const x of [-1.25, 1.25]) for (const z of [-0.5, 0.5]) k.box(0.08, 0.95, 0.08, 0xb08c48, x, 0.47, z);
+    for (const z of [-0.5, -0.17, 0.17, 0.5]) k.box(2.6, 0.04, 0.07, 0xc9a45c, 0, 0.93, z);
+    for (let i = 0; i < 24; i++) {
+      const x = -1.05 + (i % 8) * 0.3, z = -0.33 + Math.floor(i / 8) * 0.33;
+      k.box(0.09, 0.035, 0.24, i % 3 ? 0xb9bcc0 : 0xa68a62, x, 0.98, z, 0, (i % 5) * 0.12);
+      k.box(0.13, 0.025, 0.07, 0x9aa0a6, x, 0.98, z - 0.14);
+    }
+  }),
+  lapakSingkong: make((k) => {
+    stand(k, 0x6b7078);
+    k.cyl(0.32, 0.28, 0.34, 0x8b8f94, -0.6, 1.03, 0.1, 10);
+    k.cyl(0.34, 0.34, 0.05, 0xb9bcc0, -0.6, 1.23, 0.1, 10);
+    for (let i = 0; i < 6; i++) k.cyl(0.07, 0.09, 0.42, 0xe9dcb8, 0.2 + (i % 3) * 0.28, 0.93 + (i > 2 ? 0.14 : 0), 0.14, 6, 0, 0, Math.PI / 2);
+    for (let i = 0; i < 14; i++) k.cyl(0.07, 0.11, 0.55, i % 2 ? 0x8a5a34 : 0x734828, -0.8 + (i % 7) * 0.27, 0.1 + Math.floor(i / 7) * 0.16, 0.95, 6, Math.PI / 2, (i % 3) * 0.25);
+  }),
+  jemurGabah: make((k) => {
+    k.box(3.1, 0.04, 2.1, 0x2a5d8c, 0, 0.03, 0);
+    k.box(2.75, 0.07, 1.75, 0xd9b45a, 0, 0.07, 0);
+    for (let i = 0; i < 6; i++) k.box(2.7, 0.045, 0.1, 0xc49c42, 0, 0.125, -0.7 + i * 0.28);
+    k.cyl(0.025, 0.025, 1.7, 0x7a5532, 1.15, 0.17, 0.1, 6, Math.PI / 2, 0.4);
+    k.box(0.55, 0.05, 0.12, 0x5c3d24, 0.82, 0.17, -0.65, 0, 0.4);
+  }),
+  getahDamar: make((k) => {
+    for (const [x, z, s] of [[-0.75, 0, 1], [0.05, -0.25, 1.15], [0.75, 0.1, 0.95]]) {
+      k.cyl(0.3 * s, 0.34 * s, 0.62 * s, 0xc7b183, x, 0.31 * s, z, 8);
+      for (let i = 0; i < 7; i++) k.blob(0.1, i % 2 ? 0xe9d9a0 : 0xd7bd72, x + Math.cos(i * 0.9) * 0.15 * s, 0.66 * s, z + Math.sin(i * 0.9) * 0.15 * s, 1, 0.8, 1);
+    }
+  }),
   pagarBambu: make((k) => {
     for (let i = 0; i < 8; i++) k.box(0.07, 0.9, 0.04, i % 2 ? 0xc9a45c : 0xb08c48, -0.78 + i * 0.22, 0.45, 0);
     for (const y of [0.3, 0.68]) k.box(1.75, 0.06, 0.05, 0x8a6a38, 0, y, 0.04);

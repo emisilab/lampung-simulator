@@ -17,6 +17,8 @@ Keluargamu akan menggelar Begawi, dan Tamong butuh sembilan bekal dari sembilan 
 
 - 12 daerah, 9 misi, 12 pantun tersembunyi, dan 5 dermaga.
 - **Pustaka Lampung (`L`)**: knowledge base interaktif berisi data 15 kabupaten/kota, geografi, iklim & musim, masyarakat adat (Saibatin & Pepadun), kamus mini Dialek A & O, Aksara Had Lampung, wisata, kuliner, ekonomi, dan kuis wawasan.
+- **Studio Kustomisasi Karakter & Si Jalu (`C`)**: ubah nama panggilan, 8 preset khas Lampung, warna kulit, postur & tinggi badan, 8 gaya rambut, kumis/jenggot, kacamata, 9 model busana & adat (Baju Adat Tapis, Batik Lampung, Kebaya Tapis, Jaket Touring, Rompi, Hoodie, dll.), kain tapis/sarung/sabuk, 10 penutup kepala (termasuk Mahkota Siger & Peci Tapis), aksesori punggung & leher (ransel, gitar, papan selancar, keranjang kopi, kamera), warna & aksesori Si Jalu serta perahu, 3 slot gaya tersimpan, ditambah **5 atribut karakter** (Kelincahan, Kemudi, Mekanik, Karisma & Adat, Insting Jelajah) dan **8 bakat khas Lampung** yang memengaruhi gameplay.
+- **Ekosistem Rumah, Warung, Toko, Bengkel & SPBU yang Hidup**: hampir seribu rumah warga memiliki keluarga penghuni yang bisa diketok pintunya (pintu berayun terbuka dengan lampu hangat malam hari, ngobrol, minta minum, tanya arah, sampai numpang istirahat di teras), penghuni teras/halaman menyapu dan bersantai sesuai jam; seluruh warung dan toko hidup dengan penjaga serta pelanggan yang datang duduk mengobrol; bengkel dijaga montir yang bisa menambal ban; dan setiap SPBU dijaga petugas berseragam, kasir kios, serta motor warga yang keluar-masuk antre mengisi bensin.
 - Mini-game ulek seruit, sulam tapis, petik kopi, dan selancar.
 - Di jalan ada angkot, bus, truk kelebihan muatan, ayam, dan sapi. Di alam ada gajah dan lumba-lumba.
 - Tiga tingkat kesulitan (Pemula, Menengah, Sulit), pilihan waktu (pagi, siang, sore, malam, atau berjalan), dan cuaca (cerah, mendung, gerimis, hujan deras, berkabut). Bisa diganti di layar judul atau menu jeda. Di tingkat Sulit tidak ada lompat cepat.
@@ -69,6 +71,7 @@ Build desktop saat ini baru dikonfigurasi untuk macOS.
 | Scroll | Zoom |
 | `M` | Peta, info daerah, dan lompat cepat |
 | `J` atau `Tab` | Buku misi |
+| `C` | Studio kustomisasi karakter, atribut, bakat, dan Si Jalu |
 | `L` | Pustaka Lampung (knowledge base, kamus, dan kuis) |
 | `P` | Foto |
 | `T` | Ganti waktu: pagi, siang, sore, malam |

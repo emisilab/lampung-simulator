@@ -23,7 +23,7 @@ export class Rides {
   }
 
   fee(kind) {
-    return rentFee(kind, this.pl.rules?.price ?? 1);
+    return rentFee(kind, (this.pl.rules?.price ?? 1) * (this.pl.mods?.priceMul ?? 1));
   }
 
   rep(event) {
