@@ -7,17 +7,25 @@ Game petualangan 3D berlatar Lampung, dibuat dengan three.js. Bisa dimainkan di 
 
 Keluargamu akan menggelar Begawi, dan Tamong butuh sembilan bekal dari sembilan penjuru. Kamu berkeliling naik Si Jalu, motor pusaka keluarga, lalu merayakannya di Menara Siger.
 
+**Versi terbaru: 2.4.0.** [Unduh DMG untuk Mac Apple Silicon](https://github.com/joeinus134131/lampung-simulator/releases/download/v2.4.0/Lampung.Simulator_2.4.0_aarch64.dmg) atau lihat [catatan rilisnya](https://github.com/joeinus134131/lampung-simulator/releases/tag/v2.4.0). Aplikasinya tidak dinotarisasi Apple, jadi baca [catatan di bagian Aplikasi macOS](#aplikasi-macos) kalau diblokir.
+
 ![Layar judul Lampung Simulator](docs/screenshots/judul.jpg)
 
-| Bandar Lampung | Peta |
+| Pilih titik mulai | Petunjuk arah di peta |
 |---|---|
-| ![Karakter pemain di depan rumah Tamong](docs/screenshots/bermain.jpg) | ![Peta berisi daerah dan jalan](docs/screenshots/peta.jpg) |
+| ![Lima pilihan titik mulai: rumah Tamong, Bakauheni, bandara, Menggala, dan Krui](docs/screenshots/titik-mulai.jpg) | ![Peta dengan rute dari Pelabuhan Bakauheni ke Way Kambas](docs/screenshots/peta.jpg) |
+| **Menara Siger dan jalan aksesnya** | **Rumah panggung** |
+| ![Menara Siger dengan gerbang dan jalan akses di samping jalan lintas](docs/screenshots/menara-siger.jpg) | ![Rumah panggung dengan tangga, teras, dan pemiliknya](docs/screenshots/rumah-panggung.jpg) |
+
+![Karakter pemain di Bandar Lampung bersama Tamong dan Si Jalu](docs/screenshots/bermain.jpg)
+
+Tangkapan layar diambil dari versi 2.4.0.
 
 ## Isi game
 
 - 12 daerah, 9 misi, 12 pantun tersembunyi, dan 5 dermaga.
 - **Pilih titik mulai** saat permainan baru: rumah Tamong, Pelabuhan Bakauheni (dari Jawa), Bandara Radin Inten II, Menggala (dari Sumatra Selatan), atau Krui (dari Bengkulu). Pintu masuk selain rumah dibuka dengan info praktis dan rencana perjalanan.
-- **Misi perjalanan antarkota (`N`)**: enam rute dengan persinggahan berurutan. Di tiap tempat ada penjelasan singkat, saran, serta jarak dan lama tempuh ke persinggahan berikutnya.
+- **Misi perjalanan antarkota (`N`)**: enam rute dengan persinggahan berurutan. Di tiap tempat ada penjelasan singkat, saran, serta jarak dan lama tempuh ke persinggahan berikutnya. Rutenya: Gerbang Sumatra (Bakauheni ke Bandar Lampung), Baru Mendarat (bandara ke Pringsewu), Ke Timur (Metro sampai Way Kambas), Turun dari Utara (Menggala ke Bandar Lampung), Ombak ke Kabut (Krui sampai Ranau), dan Teluk Selatan (menuju Kiluan).
 - **Petunjuk arah di peta (`M`)**: pilih asal dan tujuan untuk melihat garis rute, perkiraan jarak dan waktu asli, serta kecamatan yang dilewati. Rutenya juga muncul di peta kecil.
 - **Pustaka Lampung (`L`)**: knowledge base interaktif berisi data 15 kabupaten/kota, geografi, iklim & musim, masyarakat adat (Saibatin & Pepadun), kamus mini Dialek A & O, Aksara Had Lampung, wisata, kuliner, ekonomi, dan kuis wawasan.
 - Rumah panggung bisa dinaiki lewat tangga, pintunya bisa dibuka, dan ada ruang dalam berpenghuni. Masuk tanpa diundang menurunkan nama baik.
@@ -73,7 +81,7 @@ Build desktop saat ini baru dikonfigurasi untuk macOS.
 | `WASD` atau panah | Jalan, gas, rem, mundur, belok |
 | `Shift` | Lari, tambah gas |
 | `Spasi` | Lompat, rem tangan |
-| `E` | Ngobrol, jajan, naik perahu |
+| `E` | Ketok pintu, ngobrol, jajan, servis bengkel, isi bensin, naik perahu, buka atau tutup pintu rumah panggung |
 | `F` | Naik atau turun kendaraan, panggil Si Jalu, cegat kendaraan lewat, turun perahu |
 | `G` | Rombongan teman jalan dan nama baik |
 | Klik-geser, `Q`, `R` | Putar kamera |
@@ -106,16 +114,16 @@ Struktur kode:
 |---|---|
 | `src/main.js` | Titik masuk dan loop game |
 | `src/core/` | Input, audio, pemutar suara, fisika, data kendaraan |
-| `src/world/` | Peta, medan, jalan, bangunan, cuaca |
+| `src/world/` | Peta, medan, jalan, pencari rute (`route.js`), bangunan, rumah panggung (`stilt.js`), cuaca |
 | `src/actors/` | Pemain, kamera, hewan, lalu lintas, warga, kendaraan parkir |
-| `src/game/` | Cerita, misi, dialog, aturan jalanan, simpanan |
+| `src/game/` | Cerita, misi, titik mulai dan misi perjalanan (`journeys.js`), dialog, aturan jalanan, simpanan |
 | `src/data/` | Knowledge base terstruktur Provinsi Lampung (`lampung-kb.js`) |
 | `src/ui/` | Tampilan antarmuka, peta, mini-game, Pustaka Lampung |
 | `docs/knowledge-base/` | Dokumentasi riset lengkap Provinsi Lampung (geografi, iklim, adat, ekonomi, wisata) |
 | `src-tauri/` | Pembungkus aplikasi desktop |
 | `tools/` | Tes, perekam suara, pembuat ikon |
 
-Untuk mengubah cerita atau misi, mulai dari [`src/game/content.js`](src/game/content.js). Lokasi dan jalan ada di [`src/world/geo.js`](src/world/geo.js).
+Untuk mengubah cerita atau misi, mulai dari [`src/game/content.js`](src/game/content.js). Lokasi dan jalan ada di [`src/world/geo.js`](src/world/geo.js). Titik mulai, persinggahan, dan saran perjalanan ada di [`src/game/journeys.js`](src/game/journeys.js).
 
 ### Rekaman suara
 
@@ -146,3 +154,11 @@ Peta dalam game adalah versi mini yang disederhanakan dan tidak bisa dipakai unt
 Kode sumber dirilis dengan [lisensi MIT](LICENSE), hak cipta 2026 Made Agus Andi Gunawan.
 
 Berkas audio di `public/voice/` dikecualikan dari lisensi MIT. Audio tersebut dihasilkan dari suara sistem Apple dan tunduk pada ketentuan lisensi macOS. Jangan memakai ulang, menyebarkan, atau mengomersialkannya. Ganti dengan rekaman sendiri jika kamu ingin mendistribusikan game ini.
+
+## Catatan pengerjaan
+
+Model AI yang dipakai untuk mengerjakan proyek ini:
+
+- Claude Sonnet 5.5
+- Claude Opus 5.5
+- Gemini 4 Neon Extra High
