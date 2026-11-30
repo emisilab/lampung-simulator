@@ -1,39 +1,32 @@
-<div align="center">
-
-# 🏍️ Lampung Simulator
-
-**Game petualangan 3D keliling Lampung — _Tabik pun!_**
-
-Keliling Sang Bumi Ruwa Jurai bersama Si Jalu, motor pusaka keluarga.
-Kumpulkan sembilan bekal untuk Begawi, lalu rayakan di Menara Siger.
+# Lampung Simulator
 
 [![CI](https://github.com/joeinus134131/lampung-simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/joeinus134131/lampung-simulator/actions/workflows/ci.yml)
-[![Lisensi: MIT](https://img.shields.io/badge/Lisensi-MIT-yellow.svg)](LICENSE)
-[![PRs Welcome](https://img.shields.io/badge/PR-diterima-brightgreen.svg)](CONTRIBUTING.md)
-![three.js](https://img.shields.io/badge/three.js-0.187-black?logo=three.js)
-![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
+[![Lisensi: MIT](https://img.shields.io/badge/lisensi-MIT-blue.svg)](LICENSE)
 
-<img src="docs/screenshots/judul.jpg" alt="Layar judul Lampung Simulator" width="800">
+Game petualangan 3D berlatar Lampung, dibuat dengan three.js. Bisa dimainkan di browser atau dibangun menjadi aplikasi macOS dengan Tauri.
 
-</div>
+Keluargamu akan menggelar Begawi, dan Tamong butuh sembilan bekal dari sembilan penjuru. Kamu berkeliling naik Si Jalu, motor pusaka keluarga, lalu merayakannya di Menara Siger.
 
-| Jelajah kampung | Peta Lampung |
+![Layar judul Lampung Simulator](docs/screenshots/judul.jpg)
+
+| Bandar Lampung | Peta |
 |---|---|
-| ![Bermain di Bandar Lampung](docs/screenshots/bermain.jpg) | ![Peta versi mini](docs/screenshots/peta.jpg) |
+| ![Karakter pemain di depan rumah Tamong](docs/screenshots/bermain.jpg) | ![Peta berisi daerah dan jalan](docs/screenshots/peta.jpg) |
 
-## ✨ Fitur
+## Isi game
 
-- **12 daerah**, 9 misi, 12 pantun tersembunyi, uang receh, warung, dan 5 dermaga.
-- **4 mini-game:** ulek seruit, sulam tapis, petik kopi, dan selancar.
-- **Dunia hidup:** gajah, lumba-lumba, angkot, bus, truk singkong dan tebu kelebihan muatan, ayam, sapi, tukang parkir.
-- **Suasana jalan:** cuaca dinamis, siang-malam, jalan rusak, ban bocor, bensin eceran, pos ronda, dan begal malam (tanpa kekerasan, bisa dimatikan).
-- **Ngobrol bersuara:** dialog pilihan dengan karakter dan warga, jalan tanpa internet.
-- **Ringan:** hanya wilayah di sekitar pemain yang dimuat. Musik dan efek suara disintesis langsung di kode.
-- **Simpan otomatis.**
+- 12 daerah, 9 misi, 12 pantun tersembunyi, dan 5 dermaga.
+- Mini-game ulek seruit, sulam tapis, petik kopi, dan selancar.
+- Di jalan ada angkot, bus, truk kelebihan muatan, ayam, dan sapi. Di alam ada gajah dan lumba-lumba.
+- Cuaca berubah dan waktu berjalan dari siang ke malam. Hujan membuat jalan licin.
+- Motor perlu bensin. Ban bisa bocor kalau menghantam lubang saat ngebut.
+- Pada malam hari ada begal di ruas sepi. Tidak ada kekerasan atau senjata yang ditampilkan, dan fitur ini bisa dimatikan di menu jeda.
+- Dialog pilihan dengan rekaman suara, bisa dimainkan tanpa internet.
+- Musik dan efek suara disintesis di kode. Permainan tersimpan otomatis.
 
-## 🚀 Mulai cepat
+## Menjalankan
 
-Butuh [Node.js](https://nodejs.org/) 22.12 atau lebih baru.
+Kamu memerlukan [Node.js](https://nodejs.org/) 22.12 atau lebih baru.
 
 ```bash
 git clone https://github.com/joeinus134131/lampung-simulator.git
@@ -46,91 +39,87 @@ Buka <http://localhost:5188>.
 
 ### Aplikasi macOS
 
-Butuh [Rust](https://rustup.rs/) dan Xcode Command Line Tools.
+Selain Node.js, pasang [Rust](https://rustup.rs/) dan Xcode Command Line Tools, lalu jalankan:
 
 ```bash
 npm run app
 ```
 
-File `.app` dan `.dmg` ada di `src-tauri/target/release/bundle/`. Aplikasi ditandatangani lokal (ad-hoc),
-tidak dinotarisasi Apple. Kalau diblokir di Mac lain: **System Settings → Privacy & Security → Open Anyway**.
-Build desktop baru dikonfigurasi untuk macOS.
+Hasil build berada di `src-tauri/target/release/bundle/`. Aplikasi ditandatangani secara ad-hoc dan tidak dinotarisasi Apple. Jika macOS memblokirnya di komputer lain, buka System Settings, pilih Privacy & Security, lalu klik Open Anyway.
 
-## 🎮 Kontrol
+Build desktop saat ini baru dikonfigurasi untuk macOS.
+
+## Kontrol
 
 | Tombol | Fungsi |
 |---|---|
-| `WASD` / panah | Jalan, gas, rem, belok |
-| `Shift` | Lari / gas lebih |
-| `Spasi` | Lompat / rem tangan |
+| `WASD` atau panah | Jalan, gas, rem, belok |
+| `Shift` | Lari, tambah gas |
+| `Spasi` | Lompat, rem tangan |
 | `E` | Ngobrol, jajan, naik perahu |
-| `F` | Naik/turun motor, panggil Si Jalu, turun perahu |
-| Klik-geser, atau `Q` / `R` | Putar kamera |
+| `F` | Naik atau turun motor, panggil Si Jalu, turun perahu |
+| Klik-geser, `Q`, `R` | Putar kamera |
 | Scroll | Zoom |
-| `M` · `J` · `P` · `T` | Peta · Buku misi · Foto · Majukan waktu |
-| `B` | Panggil tukang tambal ban / minta antar bensin |
-| `K` | Klakson (minta tolong saat dikejar) |
-| `H` · `Esc` | Bantuan · Jeda dan pengaturan grafis |
+| `M` | Peta |
+| `J` atau `Tab` | Buku misi |
+| `P` | Foto |
+| `T` | Majukan waktu |
+| `B` | Panggil tukang tambal ban atau minta antar bensin |
+| `K` | Klakson untuk minta tolong saat dikejar |
+| `H` | Bantuan |
+| `Esc` | Jeda dan pengaturan |
 
-## 🗂️ Struktur proyek
-
-```
-src/
-├── main.js       # titik masuk dan loop game
-├── core/         # input, audio sintesis, pemutar suara
-├── world/        # peta, medan, jalan, bangunan, cuaca, langit
-├── actors/       # pemain, kamera, makhluk dan kendaraan
-├── game/         # misi, cerita, dialog, aturan jalanan, simpanan
-└── ui/           # HUD, peta, mini-game
-src-tauri/        # pembungkus aplikasi desktop (Tauri)
-public/voice/     # rekaman dialog
-tools/            # tes, perekam suara, pembuat ikon
-```
-
-Cerita, misi, dan jokes ada di [`src/game/content.js`](src/game/content.js).
-Lokasi dan jalan ada di [`src/world/geo.js`](src/world/geo.js).
-
-## 🛠️ Perintah
+## Pengembangan
 
 | Perintah | Fungsi |
 |---|---|
-| `npm run dev` | Main di browser dengan hot reload |
-| `npm test` | Cek rute, jalan rusak, permukiman, aturan jalanan, dan kelengkapan rekaman |
+| `npm run dev` | Server pengembangan |
+| `npm test` | Tes dunia, data game, simpanan, dan kelengkapan rekaman |
 | `npm run build` | Build web ke `dist/` |
 | `npm run app` | Build aplikasi macOS |
-| `npm run voices` | Rekam dialog baru (macOS + ffmpeg) |
+| `npm run voices` | Rekam dialog baru (memerlukan macOS dan ffmpeg) |
+
+Struktur kode:
+
+| Lokasi | Isi |
+|---|---|
+| `src/main.js` | Titik masuk dan loop game |
+| `src/core/` | Input, audio, pemutar suara |
+| `src/world/` | Peta, medan, jalan, bangunan, cuaca |
+| `src/actors/` | Pemain, kamera, hewan, kendaraan |
+| `src/game/` | Cerita, misi, dialog, aturan jalanan, simpanan |
+| `src/ui/` | Tampilan antarmuka, peta, mini-game |
+| `src-tauri/` | Pembungkus aplikasi desktop |
+| `tools/` | Tes, perekam suara, pembuat ikon |
+
+Untuk mengubah cerita atau misi, mulai dari [`src/game/content.js`](src/game/content.js). Lokasi dan jalan ada di [`src/world/geo.js`](src/world/geo.js).
 
 ### Rekaman suara
 
-Rekaman di `public/voice/` dibuat dengan suara Indonesia bawaan macOS (Damayanti), dengan nada dan tempo
-berbeda tiap karakter. **Rekaman ini tidak tercakup lisensi MIT** — lihat [Lisensi](#-lisensi).
+Rekaman di `public/voice/` dibuat dengan suara Indonesia bawaan macOS (Damayanti), dengan nada dan tempo berbeda untuk tiap karakter. Nama setiap berkas berasal dari `voiceKey(pembicara, kalimat)`. Untuk memakai rekaman sendiri, timpa berkas `.m4a` yang sesuai.
 
-Mau mengganti dengan rekaman sendiri? Timpa berkas `.m4a` terkait (nama berkas = `voiceKey(pembicara, kalimat)`).
-`npm run voices` hanya merekam kalimat yang belum punya berkas, dan menghapus rekaman yang kalimatnya sudah tidak dipakai.
-`npm run voices -- --semua` menimpa **semua** berkas, termasuk rekaman sendiri.
+Perhatikan sebelum menjalankan perekam:
 
-## 🤝 Kontribusi
+- `npm run voices` merekam kalimat yang belum punya berkas dan menghapus rekaman yang kalimatnya sudah tidak dipakai.
+- `npm run voices -- --semua` menimpa semua berkas, termasuk rekaman buatan sendiri.
 
-Semua boleh ikut: lapor bug, usul fitur, tambah pantun, perbaiki cerita, atau kirim pull request.
-Baca dulu [CONTRIBUTING.md](CONTRIBUTING.md) dan [Kode Etik](CODE_OF_CONDUCT.md).
+## Kontribusi
 
-Sangat diharapkan:
-- 🎙️ Rekaman suara asli (terutama penutur Lampung) untuk menggantikan suara sintetis.
-- 🗣️ Koreksi bahasa dan budaya Lampung.
-- 🪟 Dukungan build Windows dan Linux.
-- 🎮 Dukungan gamepad dan layar sentuh.
+Laporan bug, usulan, dan pull request diterima. Baca [panduan kontribusi](CONTRIBUTING.md) dan [kode etik](CODE_OF_CONDUCT.md) terlebih dahulu.
 
-## ⚠️ Catatan
+Bantuan yang paling dibutuhkan:
 
-Peta adalah versi mini yang disederhanakan, bukan peta navigasi. Suasana jalan terinspirasi pemberitaan
-tentang jalan rusak, tambal swadaya warga, truk kelebihan muatan, dan kejahatan di jalan sepi.
-Semua lokasi kejadian dan karakter di game adalah rekaan; penanda jalan rusak bukan data kondisi jalan asli,
-dan bukan data kerawanan daerah mana pun.
+- rekaman suara asli, terutama dari penutur bahasa Lampung, untuk menggantikan suara sintetis;
+- koreksi bahasa dan budaya Lampung;
+- build untuk Windows dan Linux;
+- dukungan gamepad dan layar sentuh.
 
-## 📄 Lisensi
+## Tentang isi game
 
-Kode sumber dirilis dengan [lisensi MIT](LICENSE) © 2026 Made Agus Andi Gunawan.
+Peta dalam game adalah versi mini yang disederhanakan dan tidak bisa dipakai untuk navigasi. Suasana jalannya terinspirasi dari pemberitaan tentang jalan rusak, tambal jalan swadaya, truk kelebihan muatan, dan kejahatan di jalan sepi. Lokasi kejadian dan karakter bersifat rekaan. Penanda jalan rusak di peta tidak menggambarkan kondisi jalan asli atau tingkat kerawanan daerah mana pun.
 
-**Pengecualian:** berkas audio di `public/voice/` dihasilkan dari suara sistem Apple dan **tidak** diberikan
-dengan lisensi MIT. Penggunaannya tunduk pada ketentuan lisensi macOS dari Apple. Jangan dipakai ulang,
-disebarkan, atau dipakai komersial dari repo ini; ganti dulu dengan rekaman sendiri.
+## Lisensi
+
+Kode sumber dirilis dengan [lisensi MIT](LICENSE), hak cipta 2026 Made Agus Andi Gunawan.
+
+Berkas audio di `public/voice/` dikecualikan dari lisensi MIT. Audio tersebut dihasilkan dari suara sistem Apple dan tunduk pada ketentuan lisensi macOS. Jangan memakai ulang, menyebarkan, atau mengomersialkannya. Ganti dengan rekaman sendiri jika kamu ingin mendistribusikan game ini.
