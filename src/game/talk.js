@@ -104,6 +104,10 @@ export const BUMP_LINES = [
 export const FALL_LINES = [
   'Waduh, kepleset! Aman, aman. Cuma harga diri yang lecet.', 'Mandi lumpur gratis. Terima kasih, jalan.', 'Jalu, kita istirahatnya jangan begini caranya.',
 ];
+export const CRASH_LINES = [
+  'Aduh! Maaf, Jalu. Aku yang salah rem.', 'Waduh, nyium aspal. Untung pakai helm.', 'Oke, pelajaran hari ini: benda diam tidak mau minggir.',
+];
+export const SOFT_BUMP_LINES = ['Eh, maaf, kesenggol.', 'Hati-hati, Jalu. Pelan sedikit.'];
 export const FLAT_LINE = 'Waduh, bannya bocor! Panggil tukang tambal ban dulu.';
 export const PATCHER_LINE = 'Santai, saya sudah biasa. Di jalan begini, saya tidak pernah libur. Nah, beres!';
 export const PATCHER_FREE = 'Uangmu kurang? Ya sudah, bayar pakai doa saja.';

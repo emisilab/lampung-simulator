@@ -5,7 +5,9 @@ import { label } from '../world/landmarks.js';
 import { PLACES } from '../world/geo.js';
 import { DIRT, BROKEN } from '../world/roaddamage.js';
 import { clamp, damp, rng, angleDamp } from '../core/math.js';
-import { burn, isNight, isLonely, isSettled, robbery, BENSIN, CHASER_SPEED } from './street-rules.js';
+import { burn, isNight, isLonely, isSettled, robbery, priced, BENSIN, CHASER_SPEED } from './street-rules.js';
+import { collide } from '../core/physics.js';
+import { topSpeed } from '../core/vehicles.js';
 import * as S from './talk-street.js';
 
 const money = (n) => 'Rp' + n.toLocaleString('id-ID');
@@ -15,7 +17,7 @@ function rider(shirt, bikeColor, helmet = 'helm') {
   const g = new THREE.Group();
   const bike = motorbike(bikeColor);
   const man = person({ shirt, pants: 0x14161a, hat: helmet });
-  man.position.set(0, 0.35, -0.35);
+  man.position.set(0, 0.24, -0.24);
   sit(man);
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff4c0, fog: false }));
   lamp.position.set(0, 1.4, 0.98);
@@ -51,7 +53,9 @@ export class Street {
 
     this.chasers = [rider(0x17181c, 0x23252b), rider(0x2a2320, 0x3a1d1d)];
     this.escorts = [rider(0x2f6b3a, 0x2563c9), rider(0x8a5a2a, 0x1f8a5b, 'peci')];
-    for (const m of [...this.chasers, ...this.escorts]) {
+    // Warga yang mengejar kalau kendaraan dirampas pemain.
+    this.hunters = [rider(0x6a4a2a, 0x7a5a2a, 'peci'), rider(0x3a6f8a, 0x1f8a5b)];
+    for (const m of [...this.chasers, ...this.escorts, ...this.hunters]) {
       m.visible = false;
       scene.add(m);
     }
@@ -85,20 +89,20 @@ export class Street {
       }
     });
     this.posko = spots.slice(0, 5).map(({ ri, i }) => {
-      const at = this.beside(ri, i, 7.4);
+      const at = this.beside(ri, i, 5.4);
       const y = this.world.y(at.x, at.z);
       const desk = bake(group(box(1.8, 0.1, 0.8, 0x8a5a34, 0, 1.05, 0), cyl(0.07, 0.07, 1, 0x5c3d24, -0.8, 0.5, 0),
         cyl(0.07, 0.07, 1, 0x5c3d24, 0.8, 0.5, 0), box(0.55, 0.45, 0.4, 0xc49a5c, 0, 1.33, 0),
         cyl(0.3, 0.24, 0.5, 0x2f5f9a, 1.5, 0.25, 0.4), box(1.1, 0.35, 0.8, 0x8d8375, -1.7, 0.17, 0.2)));
       desk.position.set(at.x, y, at.z);
       desk.rotation.y = at.yaw + Math.PI / 2;
-      const sign = label('POSKO TAMBAL JALAN SWADAYA', { size: 0.4, bg: '#f4f1e6', fg: '#24140f' });
+      const sign = label('POSKO TAMBAL JALAN SWADAYA', { size: 0.3, bg: '#f4f1e6', fg: '#24140f' });
       sign.position.y = 3.1;
       desk.add(sign);
       this.add(desk);
       const folk = [0, 1].map((k) => {
         const m = person({ shirt: k ? 0xe76f51 : 0x2a9d8f, hat: k ? 'kerudung' : 'caping' });
-        const f = this.beside(ri, i + (k ? 1 : -1), 6.4);
+        const f = this.beside(ri, i + (k ? 1 : -1), 4.8);
         m.position.set(f.x, this.world.y(f.x, f.z), f.z);
         m.rotation.y = f.yaw + Math.PI / 2;
         return this.add(m);
@@ -134,16 +138,28 @@ export class Street {
         if (levels[ri][i] === DIRT && levels[ri][i + 5] === DIRT && ri !== 0) found = { ri, i };
     });
     if (!found) return;
-    const at = this.beside(found.ri, found.i, 2.6);
+    const at = this.beside(found.ri, found.i, 1.9);
     const mesh = this.add(truck('singkong', 0xc8322b));
     mesh.position.set(at.x, this.world.y(at.x, at.z) - 0.25, at.z);
     mesh.rotation.set(0, at.yaw, 0.13, 'YXZ');
-    for (const k of [-2.4, 0, 2.4]) this.world.colliders.push({ x: at.x + Math.sin(at.yaw) * k, z: at.z + Math.cos(at.yaw) * k, r: 1.7 });
+    for (const k of [-2.6, 0, 2.6]) this.world.colliders.push({ x: at.x + Math.sin(at.yaw) * k, z: at.z + Math.cos(at.yaw) * k, r: 1.35 });
     this.world.buildHash();
     const sign = label('TRUK AMBLAS, LEWAT PELAN', { size: 0.45, bg: '#f2b928', fg: '#24140f' });
     sign.position.y = 6.2;
     mesh.add(sign);
     this.stuck = { x: at.x, z: at.z, said: false };
+  }
+
+  // Tangki kendaraan yang sedang dipakai. Si Jalu memakai state.fuel agar ikut tersimpan.
+  get tank() {
+    const { player: pl, state } = this.game;
+    return pl.ride && pl.ride !== pl.jalu ? pl.ride.fuel : state.fuel;
+  }
+
+  set tank(v) {
+    const { player: pl, state } = this.game;
+    if (pl.ride && pl.ride !== pl.jalu) pl.ride.fuel = v;
+    else state.fuel = v;
   }
 
   zone() {
@@ -168,48 +184,56 @@ export class Street {
     const { player: pl, state, audio, ui } = this.game;
     const moved = this.last ? Math.hypot(pl.pos.x - this.last.x, pl.pos.z - this.last.z) : 0;
     this.last = { x: pl.pos.x, z: pl.pos.z };
-    if (pl.mode === 'motor' && moved < 12) state.fuel = burn(state.fuel, moved);
-    pl.fuel = state.fuel;
-    if (state.fuel <= 0 && !this.emptySaid) {
+    if (pl.mode === 'motor' && moved < 12) this.tank = burn(this.tank, moved, pl.rules.fuelUse * pl.spec.fuel);
+    pl.fuel = pl.spec.fuel ? this.tank : 100; // sepeda tidak butuh bensin
+    if (this.tank <= 0 && !this.emptySaid) {
       this.emptySaid = true;
       audio.play('fail');
       this.say('Kamu', S.FUEL_EMPTY);
       ui.toast('Bensin habis! Dorong pelan ke warung bensin, atau tekan B untuk minta diantar.');
-    } else if (state.fuel < 18 && !this.lowWarned) {
+    } else if (this.tank < 18 && !this.lowWarned) {
       this.lowWarned = true;
       this.say('Kamu', S.FUEL_LOW);
       ui.toast('Bensin menipis. Cari botol bensin eceran atau SPBU.');
     }
-    if (state.fuel > 25) this.lowWarned = false;
-    if (state.fuel > 0) this.emptySaid = false;
+    if (this.tank > 25) this.lowWarned = false;
+    if (this.tank > 0) this.emptySaid = false;
+  }
+
+  deal(name) {
+    const base = BENSIN[name];
+    return { ...base, price: priced(base.price, this.game.player.rules.price) };
   }
 
   async refuel(kind) {
     const { state, ui, audio, persist, player } = this.game;
-    if (state.fuel > 92) return ui.toast('Tangki masih penuh.');
+    if (this.tank > 92) return ui.toast('Tangki masih penuh.');
     const who = kind === 'spbu' ? 'Petugas SPBU' : 'Penjual Bensin';
-    let deal = BENSIN[kind];
+    let deal = this.deal(kind);
+    let debt = false;
     if (state.money < deal.price) {
-      if (state.fuel > 15) return ui.toast(`Uangmu kurang. Butuh ${money(deal.price)}.`);
-      deal = BENSIN.utang;
+      if (this.tank > 15) return ui.toast(`Uangmu kurang. Butuh ${money(deal.price)}.`);
+      deal = this.deal('utang');
+      debt = true;
     }
-    player.speed = 0;
+    player.stop();
     this.game.partner = null;
-    await ui.dialog([[who, deal === BENSIN.utang ? S.FUEL_DEBT : pick(kind === 'spbu' ? S.SPBU_LINES : S.ECERAN_LINES)]]);
+    await ui.dialog([[who, debt ? S.FUEL_DEBT : pick(kind === 'spbu' ? S.SPBU_LINES : S.ECERAN_LINES)]]);
     state.money -= deal.price;
-    state.fuel = Math.min(100, state.fuel + deal.fill);
+    this.tank = Math.min(100, this.tank + deal.fill);
     audio.play('coin');
-    ui.toast(deal.price ? `Bensin diisi: -${money(deal.price)} (sekarang ${Math.round(state.fuel)}%)` : 'Dapat bensin utangan. Warga memang baik.', 'good');
+    ui.toast(deal.price ? `Bensin diisi: -${money(deal.price)} (sekarang ${Math.round(this.tank)}%)` : 'Dapat bensin utangan. Warga memang baik.', 'good');
     persist();
   }
 
   // Penjual bensin mengantar saat motor mogok jauh dari mana-mana.
   async rescue() {
     const { state, ui, audio, persist } = this.game;
-    const paid = state.money >= BENSIN.antar.price;
+    const delivery = this.deal('antar');
+    const paid = state.money >= delivery.price;
     await ui.dialog([['Penjual Bensin', paid ? S.FUEL_DELIVERY : S.FUEL_DEBT]]);
-    if (paid) state.money -= BENSIN.antar.price;
-    state.fuel = Math.max(state.fuel, paid ? BENSIN.antar.fill : BENSIN.utang.fill);
+    if (paid) state.money -= delivery.price;
+    this.tank = Math.max(this.tank, paid ? BENSIN.antar.fill : BENSIN.utang.fill);
     audio.play('ok');
     persist();
   }
@@ -220,21 +244,31 @@ export class Street {
     return state.settings.begal && state.stage !== 'intro' && !this.game.festival && !['delivery', 'escort'].includes(run?.quest.type);
   }
 
-  startChase(behind = 46) {
+  startChase(behind = 46, reason = 'begal') {
     const pl = this.game.player;
     const back = { x: pl.pos.x - Math.sin(pl.heading) * behind, z: pl.pos.z - Math.cos(pl.heading) * behind };
-    this.chase = { phase: 'warning', time: 0, path: [back, { x: pl.pos.x, z: pl.pos.z }], at: { ...back }, step: 1, gap: behind, hold: 0 };
+    this.chase = { phase: 'warning', time: 0, path: [back, { x: pl.pos.x, z: pl.pos.z }], at: { ...back }, step: 1, gap: behind, hold: 0, reason };
     this.exposure = 0;
     this.game.audio.play('warning');
+    if (reason === 'rampas') {
+      this.say('Kamu', S.RAMPAS_WARNING);
+      this.game.ui.banner('Warga Mengejarmu!', 'Kendaraan itu bukan milikmu. Terus melaju jauh dari mereka, atau berhenti dan kembalikan (F).');
+      return;
+    }
     this.say('Kamu', S.BEGAL_WARNING);
     this.game.ui.banner('Awas, Ada yang Mengikuti!', 'Terus melaju ke kampung atau pos ronda. K = klakson.');
   }
 
   endChase(result) {
     if (!this.chase) return;
+    const reason = this.chase.reason;
     this.chase = null;
-    this.cooldown = 260;
-    for (const m of this.chasers) m.visible = false;
+    this.cooldown = 260 * this.game.player.rules.begalRest;
+    for (const m of [...this.chasers, ...this.hunters]) m.visible = false;
+    if (reason === 'rampas') {
+      if (result === 'lolos') this.game.rides.escaped();
+      return;
+    }
     const { audio, ui, state, persist } = this.game;
     if (result === 'warga') {
       audio.play('kentongan');
@@ -253,8 +287,8 @@ export class Street {
   async caught() {
     const { state, ui, player, persist, voice } = this.game;
     this.endChase(null);
-    player.speed = 0;
-    const lost = robbery(state.money);
+    player.stop();
+    const lost = robbery(state.money, player.rules.robShare, player.rules.robMax);
     state.money -= lost;
     persist();
     voice.stop();
@@ -270,9 +304,10 @@ export class Street {
 
   honk() {
     const { audio, player } = this.game;
-    audio.play(player.mode === 'motor' ? 'horn' : 'whistle');
+    audio.play(player.mode === 'motor' ? player.spec.horn : 'whistle');
+    this.game.life.crowd.honk(player.pos);
     const c = this.chase;
-    if (!c || c.phase !== 'chase' || this.honkWait > 0) return;
+    if (!c || c.phase !== 'chase' || this.honkWait > 0 || c.reason === 'rampas') return;
     this.honkWait = 6;
     const p = player.pos;
     const help = this.postNear(75) || this.world.settlement.items.some((i) => i.type !== 'tiang' && i.type !== 'lampu' && i.type !== 'saung' && i.type !== 'pabrik' && Math.hypot(i.x - p.x, i.z - p.z) < 45);
@@ -288,12 +323,12 @@ export class Street {
     this.convoy -= dt;
     const c = this.chase;
     if (!c) {
-      const exposed = this.allowed() && this.cooldown <= 0 && this.convoy <= 0 && isNight(state.hour) && pl.mode === 'motor'
-        && pl.speed > 9 && isLonely(this.zone()) && !this.postNear(60) && this.world.terrain.onRoad(pl.pos.x, pl.pos.z, 12)
+      const exposed = this.allowed() && !this.game.crew?.has('pengawal') && this.cooldown <= 0 && this.convoy <= 0 && isNight(state.hour) && pl.mode === 'motor'
+        && pl.speed > 6 && isLonely(this.zone()) && !this.postNear(60) && this.world.terrain.onRoad(pl.pos.x, pl.pos.z, 12)
         && !PLACES.some((t) => Math.hypot(pl.pos.x - t.x, pl.pos.z - t.z) < t.pad + 40);
       if (exposed) {
         this.exposure += dt;
-        if (this.exposure > this.need) {
+        if (this.exposure > this.need * pl.rules.begalWait) {
           this.need = 6 + Math.random() * 14;
           this.startChase();
         }
@@ -311,12 +346,18 @@ export class Street {
       this.game.audio.play('rev');
     }
     c.hold -= dt;
-    const surface = pl.surface === DIRT ? CHASER_SPEED.dirt : CHASER_SPEED.dry;
+    const surface = pl.surface === DIRT ? CHASER_SPEED.dirt : pl.surface >= BROKEN ? CHASER_SPEED.broken : CHASER_SPEED.dry;
     // Kalau tertinggal jauh mereka memacu lebih kencang, supaya tegangnya terasa.
     const base = pl.wet > 0.5 ? Math.min(surface, CHASER_SPEED.wet) : surface;
-    const push = clamp((c.gap - 28) / 9, 0, 4.5);
-    const pace = c.phase === 'warning' ? clamp(Math.abs(pl.speed), 8, 22) : c.hold > 0 ? 9 : base + push;
-    let walk = pace * dt;
+    const push = clamp((c.gap - 22) / 8, 0, 3.5);
+    // Pengejar warga bukan pembalap: sedikit di bawah kecepatan puncak kendaraan curian, dan
+    // butuh waktu menyalakan motor dulu. Terus melaju berarti bisa lolos; berhenti pasti terkejar.
+    const warga = c.reason === 'rampas';
+    const cap = warga ? Math.max(4.5, topSpeed(pl.spec) * 0.88) : Infinity;
+    const start = warga ? clamp(Math.abs(pl.speed) * 0.5, 1.5, 9) : clamp(Math.abs(pl.speed), 6, 16);
+    const pace = Math.min(cap, c.phase === 'warning' ? start : c.hold > 0 ? 7 : (base + push) * pl.rules.chaser * (warga ? 0.86 : 1));
+    c.pace = damp(c.pace ?? pace, pace, 1.5, dt);
+    let walk = c.pace * dt;
     while (walk > 0 && c.step < c.path.length) {
       const to = c.path[c.step];
       const d = Math.hypot(to.x - c.at.x, to.z - c.at.z);
@@ -333,20 +374,28 @@ export class Street {
     }
     c.gap = Math.hypot(pl.pos.x - c.at.x, pl.pos.z - c.at.z);
     const yaw = c.yaw ?? pl.heading;
-    this.chasers.forEach((m, k) => {
-      const side = k ? 1.4 : -0.5, back = k * 4.5;
+    (c.reason === 'rampas' ? this.hunters : this.chasers).forEach((m, k) => {
+      const side = k ? 1 : -0.4, back = k * 3.4;
       const x = c.at.x - Math.sin(yaw) * back + Math.cos(yaw) * side, z = c.at.z - Math.cos(yaw) * back - Math.sin(yaw) * side;
       m.visible = true;
-      m.position.set(x, this.world.ground(x, z) + 0.2, z);
+      m.position.set(x, this.world.ground(x, z), z);
       m.rotation.y = angleDamp(m.rotation.y, yaw, 10, dt);
     });
 
     if (c.phase !== 'chase') return;
+    if (c.reason === 'rampas') {
+      // Di permukiman warga ikut mengepung kalau teriakan pengejar masih terdengar (jaraknya dekat).
+      const crowd = (isSettled(this.zone()) && c.time > 8) || this.postNear(20) || PLACES.some((t) => Math.hypot(pl.pos.x - t.x, pl.pos.z - t.z) < t.pad);
+      if (crowd && c.gap < 30) return this.game.rides.busted('warga');
+      if (c.gap > 75 || c.time > 30) return this.endChase('lolos');
+      if (c.gap < 2.4) this.game.rides.busted('kejar');
+      return;
+    }
     if (isSettled(this.zone()) && c.time > 5) return this.endChase('warga');
     if (this.postNear(20)) return this.endChase('warga');
     if (PLACES.some((t) => Math.hypot(pl.pos.x - t.x, pl.pos.z - t.z) < t.pad)) return this.endChase('warga');
     if (c.gap > 105 || c.time > 55) return this.endChase('lolos');
-    if (c.gap < 3.4) this.caught();
+    if (c.gap < 2.4) this.caught();
   }
 
   updateConvoy(dt) {
@@ -354,13 +403,13 @@ export class Street {
     const on = this.convoy > 0;
     this.escorts.forEach((m, k) => {
       if (!on) return (m.visible = false);
-      const side = k ? 2.2 : -2.2;
-      const x = pl.pos.x - Math.sin(pl.heading) * (6 + k * 2) + Math.cos(pl.heading) * side;
-      const z = pl.pos.z - Math.cos(pl.heading) * (6 + k * 2) - Math.sin(pl.heading) * side;
+      const side = k ? 1.6 : -1.6;
+      const x = pl.pos.x - Math.sin(pl.heading) * (4.5 + k * 1.6) + Math.cos(pl.heading) * side;
+      const z = pl.pos.z - Math.cos(pl.heading) * (4.5 + k * 1.6) - Math.sin(pl.heading) * side;
       if (!m.visible || Math.hypot(m.position.x - x, m.position.z - z) > 30) m.position.set(x, 0, z);
       m.visible = true;
       m.position.set(damp(m.position.x, x, 5, dt), 0, damp(m.position.z, z, 5, dt));
-      m.position.y = this.world.ground(m.position.x, m.position.z) + 0.2;
+      m.position.y = this.world.ground(m.position.x, m.position.z);
       m.rotation.y = angleDamp(m.rotation.y, pl.heading, 8, dt);
     });
     if (this.wasConvoy && !on) this.say('Ketua Ronda', S.CONVOY_END);
@@ -375,6 +424,7 @@ export class Street {
     ] : [{ label: 'Ada tips aman, Pak?', value: 'tips' }, { label: 'Pamit', value: null }]);
     if (what === 'pagi') {
       state.hour = 6.2;
+      state.settings.time = 'berjalan'; // waktu yang dikunci dilepas supaya paginya benar-benar datang
       this.cooldown = 60;
       audio.play('ok');
       ui.banner('Pagi, Aman', 'Kopi pos ronda memang tidak ada lawan.');
@@ -397,7 +447,7 @@ export class Street {
     this.strangerCooldown -= dt;
     const s = this.stranger;
     if (!s) {
-      if (this.strangerCooldown > 0 || !this.allowed() || this.chase || this.convoy > 0 || !isNight(state.hour) || pl.mode !== 'motor' || pl.speed < 12 || !isLonely(this.zone())) return;
+      if (this.strangerCooldown > 0 || !this.allowed() || this.chase || this.convoy > 0 || !isNight(state.hour) || pl.mode !== 'motor' || pl.speed < 9 || !isLonely(this.zone())) return;
       this.strangerCooldown = 20;
       if (Math.random() > 0.35) return;
       const near = this.world.terrain.nearRoad(pl.pos.x, pl.pos.z, 9);
@@ -406,7 +456,7 @@ export class Street {
       const ahead = Math.sin(pl.heading) * (road[Math.min(road.length - 1, near.i + 1)].x - road[near.i].x) + Math.cos(pl.heading) * (road[Math.min(road.length - 1, near.i + 1)].z - road[near.i].z) > 0 ? 1 : -1;
       const i = near.i + ahead * 17;
       if (i < 2 || i > road.length - 3) return;
-      const at = this.beside(near.ri, i, 6.2);
+      const at = this.beside(near.ri, i, 4.4);
       const mesh = person({ shirt: 0x4a4f5a, hat: null });
       mesh.position.set(at.x, this.world.ground(at.x, at.z), at.z);
       this.scene.add(mesh);
@@ -423,7 +473,7 @@ export class Street {
       s.called = true;
       this.say('Orang Asing', S.STRANGER_CALL);
     }
-    if (!s.asked && d < 9 && Math.abs(pl.speed) < 4 && !ui.busy) {
+    if (!s.asked && d < 7 && Math.abs(pl.speed) < 3 && !ui.busy) {
       s.asked = true;
       this.askRide();
     } else if (d > 80) {
@@ -477,24 +527,31 @@ export class Street {
         if (!near) continue;
         c.wait -= dt;
         if (c.wait <= 0) {
-          c.off += c.dir * 1.5 * dt;
-          if (Math.abs(c.off) > 12) {
+          c.off += c.dir * 1.1 * dt;
+          if (Math.abs(c.off) > 8) {
             c.dir = -Math.sign(c.off);
-            c.off = Math.sign(c.off) * 12;
+            c.off = Math.sign(c.off) * 8;
             c.wait = 3 + this.rand() * 9;
           }
         }
         // Menyeberang tegak lurus jalan.
-        const x = c.base.x + Math.cos(c.base.yaw) * c.off, z = c.base.z - Math.sin(c.base.yaw) * c.off;
-        c.mesh.position.set(x, this.world.ground(x, z) + (Math.abs(c.off) < 5 ? 0.2 : 0), z);
+        const x = c.base.x + Math.cos(c.base.yaw) * c.off + (c.shove?.x || 0), z = c.base.z - Math.sin(c.base.yaw) * c.off + (c.shove?.z || 0);
+        c.mesh.position.set(x, this.world.ground(x, z), z);
         c.mesh.rotation.y = c.base.yaw + (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-        const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz);
-        if (pl.mode !== 'boat' && d < 1.8 && d > 0.01) {
-          p.x = x + (dx / d) * 1.8;
-          p.z = z + (dz / d) * 1.8;
-          if (Math.abs(pl.speed) > 8) {
-            pl.speed *= 0.2;
-            this.game.audio.play('thud');
+        const dx = p.x - x, dz = p.z - z, d = Math.hypot(dx, dz), min = pl.mode === 'motor' ? 1.25 : 1;
+        if (pl.mode !== 'boat' && d < min && d > 0.01) {
+          // Sapi 400 kg: motor yang menabraknya yang paling banyak terpental.
+          const nx = dx / d, nz = dz / d, mine = pl.velocity(), cow = { x: 0, z: 0 };
+          const hard = collide(mine, cow, nx, nz, pl.mode === 'motor' ? 165 : 65, 400, 0.1, 0.4);
+          p.x = x + nx * min;
+          p.z = z + nz * min;
+          if (hard > 0) pl.setVelocity(mine);
+          if (hard > 2.5) {
+            c.shove ||= { x: 0, z: 0 };
+            c.shove.x += cow.x * 0.25;
+            c.shove.z += cow.z * 0.25;
+            c.wait = 4;
+            pl.bang(hard, 'hewan', nx, nz);
             this.say('Kamu', S.COW_BUMP);
           }
         }
@@ -512,15 +569,15 @@ export class Street {
     if (pl.mode === 'boat' || this.chase) return [];
     const p = pl.pos;
     const close = (o, r) => Math.hypot(p.x - o.x, p.z - o.z) < r;
-    if (pl.mode === 'motor' && Math.abs(pl.speed) > 6) return [];
-    const stop = this.fuelStops.find((s) => close(s, s.kind === 'spbu' ? 10 : 6.5));
-    if (stop && state.fuel <= 92) {
-      const deal = BENSIN[stop.kind];
+    if (pl.mode === 'motor' && Math.abs(pl.speed) > 4) return [];
+    const stop = this.fuelStops.find((s) => close(s, s.kind === 'spbu' ? 8 : 5));
+    if (stop && pl.spec.fuel && this.tank <= 92) {
+      const deal = this.deal(stop.kind);
       return [['E', stop.kind === 'spbu' ? `Isi penuh di SPBU (${money(deal.price)})` : `Beli bensin eceran (${money(deal.price)})`, () => this.refuel(stop.kind)]];
     }
-    const post = this.postNear(8);
+    const post = this.postNear(6);
     if (post) return [['E', 'Mampir pos ronda', () => this.visitPost()]];
-    const posko = this.posko.find((k) => !k.given && close(k, 9));
+    const posko = this.posko.find((k) => !k.given && close(k, 7));
     if (posko) return [['E', 'Posko tambal jalan', () => this.donate(posko)]];
     return [];
   }

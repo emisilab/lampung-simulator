@@ -1,14 +1,35 @@
-// Cuaca Lampung: cerah, mendung, hujan deras. Juga kabut pagi Liwa, lampu motor, dan cipratan di layar.
+// Cuaca Lampung: cerah, mendung, hujan deras. Mengikuti musim (hujan/pancaroba/kemarau),
+// iklim mikro zona Lampung, kabut pagi Liwa, lampu motor, dan cipratan di layar.
 import * as THREE from 'three';
-import { place } from './geo.js';
+import { PLACES, place } from './geo.js';
 import { clamp, damp } from '../core/math.js';
+import { seasonConfig, nearestClimateProfile } from '../data/lampung-kb.js';
 
-const NEXT = {
-  cerah: [['mendung', 1]],
-  mendung: [['hujan', 0.62], ['cerah', 0.38]],
-  hujan: [['mendung', 1]],
+// Menentukan cuaca berikutnya berdasarkan musim BMKG Lampung dan bias iklim mikro lokal.
+export function nextWeatherKind(current, seasonId = 'pancaroba', climate = null, roll = Math.random()) {
+  const cfg = seasonConfig(seasonId);
+  const raw = cfg.transitions[current] || cfg.transitions.cerah;
+  const bias = climate?.rainBias || 0;
+  // Di dataran tinggi Bukit Barisan/Pesisir Barat, kecenderungan hujan/gerimis sedikit lebih tinggi.
+  const weighted = raw.map(([kind, weight]) => {
+    let w = weight;
+    if (bias > 0 && (kind === 'hujan' || kind === 'gerimis')) w += bias * (cfg.highlandRainBonus || 0.1) * 2.5;
+    if (bias < 0 && kind === 'cerah') w += Math.abs(bias);
+    return [kind, Math.max(0.01, w)];
+  });
+  const total = weighted.reduce((s, [, w]) => s + w, 0);
+  let r = clamp(roll, 0, 0.999999) * total;
+  for (const [next, w] of weighted) if ((r -= w) <= 0) return next;
+  return weighted[weighted.length - 1][0];
+}
+// derasnya hujan, tebal awan, kabut, batas basah jalan
+export const SKIES = {
+  cerah: { rain: 0, cloud: 0, mist: 0, wet: 0 },
+  mendung: { rain: 0, cloud: 0.65, mist: 0, wet: 0 },
+  gerimis: { rain: 0.36, cloud: 0.8, mist: 0.12, wet: 0.55 },
+  hujan: { rain: 1, cloud: 1, mist: 0, wet: 1 },
+  kabut: { rain: 0, cloud: 0.35, mist: 0.9, wet: 0.18 },
 };
-const LASTS = { cerah: [170, 330], mendung: [45, 90], hujan: [80, 170] };
 const DROPS = 1300;
 const GREY_DAY = new THREE.Color(0x8d9aa2), GREY_NIGHT = new THREE.Color(0x18202b);
 const MIST = new THREE.Color(0xdfe6e4);
@@ -44,6 +65,8 @@ export class Weather {
     this.sky = sky;
     this.kind = 'cerah';
     this.mode = 'otomatis'; // atau 'cerah' / 'hujan'
+    this.season = 'pancaroba'; // 'hujan' | 'pancaroba' | 'kemarau'
+    this.climate = null;
     this.timer = 140;
     this.rain = 0; // derasnya hujan 0..1
     this.cloud = 0;
@@ -61,26 +84,39 @@ export class Weather {
 
   set(kind, seconds) {
     this.kind = kind;
-    const [a, b] = LASTS[kind];
+    const cfg = seasonConfig(this.season);
+    const [a, b] = cfg.durations[kind] || cfg.durations.cerah;
     this.timer = seconds ?? a + Math.random() * (b - a);
+  }
+
+  setSeason(seasonId) {
+    if (this.season === seasonId) return;
+    this.season = seasonId;
+    if (this.mode === 'otomatis') this.set(this.kind);
   }
 
   // Dipanggil setiap frame sesudah sky.update.
   update(dt, { camera, player, hour, scene, baseFog, onThunder, running = true }) {
     this.time += dt;
+    const cfg = seasonConfig(this.season);
+    this.climate = nearestClimateProfile(player.pos.x, player.pos.z, PLACES);
     if (this.mode !== 'otomatis') this.kind = this.mode;
     else if (running && (this.timer -= dt) <= 0) {
-      let r = Math.random();
-      for (const [next, p] of NEXT[this.kind]) if ((r -= p) <= 0) { this.set(next); break; }
+      this.set(nextWeatherKind(this.kind, this.season, this.climate, Math.random()));
     }
-    this.rain = damp(this.rain, this.kind === 'hujan' ? 1 : 0, 0.35, dt);
-    this.cloud = damp(this.cloud, this.kind === 'cerah' ? 0 : this.kind === 'mendung' ? 0.65 : 1, 0.3, dt);
-    this.wet = clamp(this.wet + (this.rain > 0.35 ? dt / 22 : -dt / 120), 0, 1);
+    const sky = SKIES[this.kind];
+    this.rain = damp(this.rain, sky.rain, 0.35, dt);
+    this.cloud = damp(this.cloud, sky.cloud, 0.3, dt);
+    // Jalan basah dan kering mengikuti karakter musim Lampung (kemarau cepat kering, hujan lambat kering).
+    const wetSecs = this.kind === 'hujan' ? cfg.wetSecondsRain : cfg.wetSecondsRain * 2;
+    if (this.wet < sky.wet) this.wet = Math.min(sky.wet, this.wet + dt / wetSecs);
+    else this.wet = Math.max(sky.wet, this.wet - dt / cfg.drySeconds);
 
     const liwa = place('liwa');
     const nearHills = clamp(1 - (Math.hypot(player.pos.x - liwa.x, player.pos.z - liwa.z) - 220) / 260, 0, 1);
     const morning = hour >= 4.5 && hour < 9.5 ? Math.min(1, (hour - 4.5) / 0.8, (9.5 - hour) / 1.5) : 0;
-    this.mist = damp(this.mist, nearHills * morning, 1.2, dt);
+    const localMist = Math.max(nearHills, (this.climate?.mistFactor || 0) * 0.25) * morning * cfg.mistBoost;
+    this.mist = damp(this.mist, clamp(Math.max(sky.mist, this.mode === 'otomatis' ? localMist : 0), 0, 0.95), 1.2, dt);
 
     const night = this.sky.night;
     const grey = night > 0.5 ? GREY_NIGHT : GREY_DAY;
@@ -92,8 +128,8 @@ export class Weather {
     this.sky.sun.intensity *= 1 - this.cloud * 0.62;
     this.sky.hemi.intensity *= 1 - this.cloud * 0.14;
     this.sky.stars.material.opacity *= 1 - this.cloud;
-    scene.fog.far = baseFog * (1 - this.rain * 0.45) * (1 - this.mist * 0.68);
-    scene.fog.near = 160 * (1 - this.rain * 0.8) * (1 - this.mist * 0.9) * Math.min(1, baseFog / 600);
+    scene.fog.far = baseFog * (1 - this.rain * 0.45) * (1 - this.mist * 0.78);
+    scene.fog.near = 160 * (1 - this.rain * 0.8) * (1 - this.mist * 1.05) * Math.min(1, baseFog / 600);
 
     this.streaks.visible = this.rain > 0.03;
     if (this.streaks.visible) {
@@ -121,8 +157,15 @@ export class Weather {
     this.lamp.target.position.set(player.pos.x + sin * 17, player.pos.y - 0.4, player.pos.z + cos * 17);
   }
 
+  // Langsung ke kondisi yang dipilih (dipakai saat pemain mengganti cuaca).
+  snap() {
+    if (this.mode === 'otomatis') return;
+    const sky = SKIES[this.mode];
+    Object.assign(this, { kind: this.mode, rain: sky.rain, cloud: sky.cloud, mist: sky.mist, wet: sky.wet });
+  }
+
   get label() {
-    return this.mist > 0.4 ? 'Berkabut' : this.rain > 0.4 ? 'Hujan deras' : this.cloud > 0.35 ? 'Mendung' : 'Cerah';
+    return this.mist > 0.4 ? 'Berkabut' : this.rain > 0.6 ? 'Hujan deras' : this.rain > 0.15 ? 'Gerimis' : this.cloud > 0.35 ? 'Mendung' : 'Cerah';
   }
 }
 

@@ -37,6 +37,8 @@ export class UI {
   toast(text, kind = '') {
     const el = h('div', { class: `toast ${kind}` }, text);
     const box = $('#toasts');
+    // Pesan yang sama persis dan masih tampil tidak ditumpuk dua kali.
+    if ([...box.children].some((c) => c.textContent === el.textContent && !c.classList.contains('out'))) return;
     box.append(el);
     while (box.children.length > 3) box.firstChild.remove();
     setTimeout(() => el.classList.add('out'), 4200);

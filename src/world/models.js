@@ -77,6 +77,9 @@ export function flatten(node) {
   return node;
 }
 
+// Satuan dunia = meter. Orang dewasa sekitar 1,7 m; model dasar digambar lalu diskalakan.
+export const HUMAN = 0.68;
+
 // ---------- Karakter ----------
 export function person({ shirt = 0xd9412f, pants = 0x2f3b52, skin = 0xc98e62, hat = null, hair = 0x1c1512, sarong = null, scale = 1 } = {}) {
   const root = new THREE.Group();
@@ -115,7 +118,7 @@ export function person({ shirt = 0xd9412f, pants = 0x2f3b52, skin = 0xc98e62, ha
   [...legs, ...arms, head, body].forEach(flatten);
   const mouth = box(0.2, 0.05, 0.03, 0x5a241c, 0, -0.14, 0.275);
   head.add(mouth);
-  root.scale.setScalar(scale);
+  root.scale.setScalar(scale * HUMAN);
   root.userData = { legs, arms, body, head, mouth, phase: Math.random() * 6 };
   return root;
 }
@@ -172,6 +175,7 @@ export function motorbike(color = 0xc8322b) {
   wheels.forEach(flatten);
   flatten(g);
   g.userData.wheels = wheels;
+  g.scale.setScalar(HUMAN); // panjang motor bebek sekitar 1,95 m
   return g;
 }
 
@@ -191,6 +195,7 @@ export function angkot(color = 0xf0a92a) {
       w.rotation.z = Math.PI / 2;
       g.add(w);
     }
+  g.scale.set(0.76, 0.72, 0.95); // minibus 1,75 x 2 x 4,2 m
   return bake(g);
 }
 
@@ -207,6 +212,7 @@ export function boat(color = 0x1f7a8c) {
     box(4.4, 0.12, 0.16, 0xe9dfc4, 0, 0.55, 1.3), box(4.4, 0.12, 0.16, 0xe9dfc4, 0, 0.55, -1.3),
     box(0.5, 0.7, 0.5, 0x33363d, 0, 0.95, -2.3),
   );
+  hull.scale.setScalar(0.9);
   return bake(hull);
 }
 
@@ -241,7 +247,7 @@ export function elephant(scale = 1) {
   head.add(trunk);
   g.add(body, head, cyl(0.06, 0.1, 1.2, dark, 0, 2.2, -2.3));
   [...legs, trunk, head, g].forEach(flatten);
-  g.scale.setScalar(scale);
+  g.scale.setScalar(scale * 0.75); // gajah sumatra dewasa sekitar 2,8 m
   g.userData = { legs, trunk, phase: Math.random() * 6 };
   return g;
 }
@@ -254,7 +260,7 @@ export function animateElephant(e, dt, speed) {
 }
 
 export function chicken() {
-  return bake(group(
+  const out = bake(group(
     box(0.42, 0.4, 0.6, 0xf4ede0, 0, 0.45, 0),
     box(0.28, 0.3, 0.26, 0xf4ede0, 0, 0.78, 0.32),
     box(0.06, 0.16, 0.2, 0xd8342a, 0, 0.99, 0.32),
@@ -263,6 +269,8 @@ export function chicken() {
     box(0.06, 0.28, 0.06, 0xf2a01f, -0.12, 0.14, 0),
     box(0.06, 0.28, 0.06, 0xf2a01f, 0.12, 0.14, 0),
   ));
+  out.scale.setScalar(0.52);
+  return out;
 }
 
 export function dolphin() {
@@ -317,6 +325,7 @@ export function truck(cargo = 'singkong', color = 0xe0a81c) {
     }
   }
   wheelsFor(g, [-1.35, 1.35], [3.0, -1.3, -2.8]);
+  g.scale.set(0.88, 0.8, 1);
   return bake(g);
 }
 
@@ -332,6 +341,7 @@ export function bus(color = 0x2f6bc4) {
   );
   for (let z = -3.2; z <= 3.2; z += 1.6) g.add(box(2.8, 1.1, 0.16, color, 0, 2.85, z));
   wheelsFor(g, [-1.35, 1.35], [2.8, -2.8]);
+  g.scale.set(0.9, 0.88, 1.15);
   return bake(g);
 }
 

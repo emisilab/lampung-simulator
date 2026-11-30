@@ -103,7 +103,7 @@ export class Potholes {
       if (h.depth > 0.45)
         for (let i = 0; i < 5; i++) {
           const a = rand() * 6.28, d = h.r * (1.1 + rand() * 0.7);
-          gravel.push({ ...h, x: h.x + Math.cos(a) * d, z: h.z + Math.sin(a) * d, s: 0.07 + rand() * 0.11 });
+          gravel.push({ ...h, x: h.x + Math.cos(a) * d, z: h.z + Math.sin(a) * d, s: 0.035 + rand() * 0.07 });
         }
     decals(new THREE.DodecahedronGeometry(1), gravel, 0x8d8375, (g) => {
       lay(g, 0.09, 1, 1, g.spin);
@@ -114,7 +114,7 @@ export class Potholes {
 
     // Protes khas: pohon pisang ditanam di lubang paling dalam.
     this.props = [];
-    const deepest = this.holes.filter((h) => h.depth > 0.85 && h.r > 1.25);
+    const deepest = this.holes.filter((h) => h.depth > 0.85 && h.r > 0.85);
     deepest.filter((_, i) => i % 5 === 0).forEach((h) => {
       const plant = group(cyl(0.14, 0.2, 1.9, 0x86a64a, 0, 0.95, 0));
       for (let i = 0; i < 6; i++) {
@@ -125,22 +125,24 @@ export class Potholes {
       }
       const mesh = bake(plant);
       mesh.position.set(h.x, h.y, h.z);
+      mesh.scale.setScalar(0.7);
       scene.add(mesh);
       h.depth = 1;
       this.props.push(mesh);
     });
 
-    // Papan peringatan di awal ruas parah.
+    // Papan peringatan di awal ruas parah (menyesuaikan lebar badan jalan).
     plan.stretches.filter((_, n, all) => n % Math.max(1, Math.floor(all.length / 44)) === 0).forEach((s, n) => {
       const road = world.terrain.roads[s.ri];
+      const off = world.terrain.roadHalf(s.ri) + 2.1;
       const p = road[s.i], a = road[s.i - 1], b = road[s.i + 1];
       const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-      const x = p.x + ((b.z - a.z) / len) * 8.2, z = p.z - ((b.x - a.x) / len) * 8.2;
-      if (world.y(x, z) < 0.5) return;
+      const x = p.x + ((b.z - a.z) / len) * off, z = p.z - ((b.x - a.x) / len) * off;
+      if (world.y(x, z) < 0.5 || world.terrain.onRoad(x, z, 4.9)) return;
       const post = bake(group(cyl(0.09, 0.11, 2.4, 0x6e4a2c, 0, 1.2, 0)));
       post.position.set(x, world.y(x, z), z);
-      const text = label(SIGNS[n % SIGNS.length], { size: 0.42, bg: '#f2b928', fg: '#24140f' });
-      text.position.y = 2.9;
+      const text = label(SIGNS[n % SIGNS.length], { size: 0.3, bg: '#f2b928', fg: '#24140f' });
+      text.position.y = 2.45;
       post.add(text);
       scene.add(post);
       this.props.push(post);

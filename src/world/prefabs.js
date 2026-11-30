@@ -55,10 +55,14 @@ function kit() {
   return k;
 }
 
-const make = (fn, solids) => () => {
+// size = [lebar, tinggi, dalam] pengali menuju ukuran nyata dalam meter.
+const make = (fn, solids, size = [1, 1, 1]) => () => {
   const k = kit();
   fn(k);
-  return k.done(solids);
+  const out = k.done((solids || []).map(([x, z, r]) => [x * size[0], z * size[2], r * size[0]]));
+  out.body.scale(...size);
+  out.glow?.scale(...size);
+  return out;
 };
 const WIDE = [[-2.4, 0, 3.1], [2.4, 0, 3.1]];
 
@@ -96,12 +100,14 @@ function bottleRack(k, x, z) {
   for (let i = 0; i < 6; i++) { k.cyl(0.14, 0.14, 0.62, i < 4 ? 0x4fbf5a : 0x4a9be8, x - 0.85 + i * 0.34, 1.88, z); k.cyl(0.05, 0.05, 0.16, 0xd8342a, x - 0.85 + i * 0.34, 2.26, z); }
 }
 
+const HOUSE = [0.9, 0.8, 0.9]; // tinggi dinding sekitar 3,1 m, pintu 2,1 m
+
 export const BUILDINGS = {
-  tembok1: make((k) => brickHouse(k, 0xe8dcc2, 0xa84a30, 0x8a5a3c), WIDE),
-  tembok2: make((k) => brickHouse(k, 0x9fc4b4, 0x7d3a2a, 0x2f6b5a), WIDE),
-  tembok3: make((k) => brickHouse(k, 0xe6b98a, 0x4a5d6b, 0x8c3d2e), WIDE),
-  panggung1: make((k) => stilt(k, 0x9c6b3f, 0x8e3326), WIDE),
-  panggung2: make((k) => stilt(k, 0x7f6a55, 0x5b6066), WIDE),
+  tembok1: make((k) => brickHouse(k, 0xe8dcc2, 0xa84a30, 0x8a5a3c), WIDE, HOUSE),
+  tembok2: make((k) => brickHouse(k, 0x9fc4b4, 0x7d3a2a, 0x2f6b5a), WIDE, HOUSE),
+  tembok3: make((k) => brickHouse(k, 0xe6b98a, 0x4a5d6b, 0x8c3d2e), WIDE, HOUSE),
+  panggung1: make((k) => stilt(k, 0x9c6b3f, 0x8e3326), WIDE, HOUSE),
+  panggung2: make((k) => stilt(k, 0x7f6a55, 0x5b6066), WIDE, HOUSE),
   warung: make((k) => {
     k.box(7, 3, 5, 0x8d8377, 0, -1.3, 0);
     k.box(6.4, 3.4, 4, 0xd9c9a5, 0, 1.9, -0.6);
@@ -114,7 +120,7 @@ export const BUILDINGS = {
     k.box(2.6, 0.2, 0.7, 0x9c6b3f, -5, 0.75, 2.6);
     k.box(0.2, 0.7, 0.6, 0x5c3d24, -6, 0.35, 2.6); k.box(0.2, 0.7, 0.6, 0x5c3d24, -4, 0.35, 2.6);
     k.light(1.2, 0.3, 0.3, 0, 3.4, 2.4);
-  }, [[0, -0.3, 3.4], [5, 2.6, 1.2]]),
+  }, [[0, -0.3, 3.4], [5, 2.6, 1.2]], HOUSE),
   ruko: make((k) => {
     k.box(9.4, 3, 7.4, 0x8d8377, 0, -1.4, 0);
     k.box(9, 7.2, 6.4, 0xf0e6d0, 0, 3.7, -0.4);
@@ -129,7 +135,7 @@ export const BUILDINGS = {
     // Mahkota siger di atap, ciri bangunan di Lampung.
     k.box(6.4, 0.5, 0.4, 0xf2b928, 0, 7.9, 2.7);
     for (let i = -4; i <= 4; i++) k.cone(0.34, 1.7 - Math.abs(i) * 0.14, i % 2 ? 0xf2a91a : 0xffd445, i * 0.76, 8.75 + Math.abs(i) * 0.07, 2.7, 4);
-  }, WIDE),
+  }, WIDE, [0.9, 0.84, 0.9]),
   masjid: make((k) => {
     k.box(13, 3, 12, 0x8d8377, 0, -1.2, 0);
     k.box(11, 5, 10, 0xf4f1e6, 0, 2.8, 0);
@@ -165,7 +171,7 @@ export const BUILDINGS = {
     k.box(1.2, 1.6, 1.2, 0x7d776f, 4.4, 0.8, 1.2);
     k.box(0.9, 0.9, 0.9, 0x9a5238, 4.4, 2, 1.2);
     k.cone(0.95, 0.9, 0x25201c, 4.4, 2.9, 1.2, 4, Math.PI / 4);
-  }, [[-2, -2, 3], [2, -2, 3]]),
+  }, [[-2, -2, 3], [2, -2, 3]], HOUSE),
   poskamling: make((k) => {
     for (const x of [-1.8, 1.8]) for (const z of [-1.4, 1.4]) k.box(0.2, 3.4, 0.2, 0x5c3d24, x, 1.4, z);
     k.box(4, 0.25, 3.2, 0x8a5a34, 0, 1, 0);
@@ -173,7 +179,7 @@ export const BUILDINGS = {
     k.gable(4.8, 4, 1.3, 0x7d3a2a, 0, 3.05, 0, Math.PI / 2);
     k.cyl(0.18, 0.18, 1.3, 0x9bb54a, 1.5, 2.2, 1.5); // kentongan
     k.light(0.4, 0.35, 0.4, 0, 2.75, 0);
-  }, [[0, 0, 2.2]]),
+  }, [[0, 0, 2.2]], [0.8, 0.82, 0.8]),
   sekolah: make((k) => {
     k.box(19, 3, 8, 0x8d8377, 0, -1.3, 0);
     k.box(18, 3.8, 5.6, 0xf0ead8, 0, 2.1, -0.6);
@@ -183,7 +189,7 @@ export const BUILDINGS = {
     k.cyl(0.09, 0.11, 8, 0xd8d8d8, 0, 4, 8);
     k.box(2.2, 0.7, 0.08, 0xce1126, 1.2, 7.6, 8);
     k.box(2.2, 0.7, 0.08, 0xf8f8f8, 1.2, 6.9, 8);
-  }, [[-6, -0.5, 3.6], [0, -0.5, 3.6], [6, -0.5, 3.6], [0, 8, 0.4]]),
+  }, [[-6, -0.5, 3.6], [0, -0.5, 3.6], [6, -0.5, 3.6], [0, 8, 0.4]], [0.92, 0.84, 0.9]),
   bengkel: make((k) => {
     k.box(6, 3, 4.4, 0x6f6457, 0, 1.4, -1);
     k.box(7.4, 0.18, 6.4, 0x7d8a94, 0, 3.25, 0.4, 0.12);
@@ -192,7 +198,7 @@ export const BUILDINGS = {
     for (const [x, n] of [[-3.8, 5], [3.9, 3]]) for (let i = 0; i < n; i++) k.cyl(0.72, 0.72, 0.34, i % 2 ? 0x1b1b1f : 0x242429, x, 0.2 + i * 0.36, 2.9, 10);
     k.cyl(0.55, 0.55, 1.5, 0xd8342a, 2.2, 0.6, 2.2, 10); // kompresor
     k.box(3.6, 0.8, 0.16, 0xf4d35e, 0, 2.75, 1.35);
-  }, [[0, -1, 3], [-3.8, 2.9, 0.9], [3.9, 2.9, 0.9]]),
+  }, [[0, -1, 3], [-3.8, 2.9, 0.9], [3.9, 2.9, 0.9]], HOUSE),
   spbu: make((k) => {
     k.box(17, 3, 12, 0x55585e, 0, -1.42, 0);
     for (const x of [-5.4, 5.4]) k.cyl(0.32, 0.32, 6, 0xdadada, x, 3, 0, 10);
@@ -216,7 +222,7 @@ export const BUILDINGS = {
     for (const x of [-1.5, 1.5]) for (const z of [-1.1, 1.1]) k.cyl(0.1, 0.12, 2.8, 0x6b5a30, x, 1.2, z);
     k.box(3.4, 0.2, 2.6, 0x9c7a44, 0, 0.9, 0);
     k.gable(4.4, 3.4, 1.4, 0xb59a52, 0, 2.5, 0, Math.PI / 2);
-  }, [[0, 0, 1.8]]),
+  }, [[0, 0, 1.8]], [0.8, 0.82, 0.8]),
   tiang: make((k) => {
     k.cyl(0.17, 0.24, 10.5, 0x8d8a84, 0, 4.9, 0, 7);
     k.box(2.2, 0.14, 0.14, 0x3a3f47, 0, 9.9, 0);
@@ -231,7 +237,8 @@ export const BUILDINGS = {
 };
 
 // ---------- Tanaman ----------
-const plant = (fn) => make(fn, []);
+const plant = (fn, size) => make(fn, [], size);
+const resized = (list, entry) => { for (const [name, s] of Object.entries(entry)) { const base = list[name]; list[name] = () => { const out = base(); out.body.scale(...s); return out; }; } };
 export const PLANTS = {
   kelapa: plant((k) => {
     for (let i = 0; i < 5; i++) k.cyl(0.25 - i * 0.02, 0.3 - i * 0.02, 2.6, i % 2 ? 0x8a6a48 : 0x7d5f40, i * i * 0.06, 1.2 + i * 2.5, 0, 6, 0, 0, -i * 0.05);
@@ -294,8 +301,11 @@ export const PLANTS = {
     }
   }),
   kopi: plant((k) => {
-    k.blob(1.35, 0x1f5e33, 0, 1.25, 0);
-    for (const [x, y, z] of [[1, 1.5, 0.55], [-0.8, 1.15, 0.9], [0.15, 2.4, -0.55], [-0.3, 1.7, -1.15]]) k.blob(0.22, 0xc22f24, x, y, z);
+    // Perdu bercabang: beberapa gerumbul daun gepeng, buah merah menempel di tepinya.
+    k.cyl(0.07, 0.11, 1.6, 0x6e5138, 0, 0.8, 0, 5);
+    for (const [x, y, z, r] of [[0, 2.05, 0, 0.62], [0.68, 1.45, 0.25, 0.58], [-0.62, 1.6, 0.4, 0.54], [-0.3, 1.25, -0.7, 0.6], [0.45, 0.85, -0.42, 0.52], [-0.55, 0.8, 0.35, 0.5], [0.2, 1.05, 0.72, 0.5]])
+      k.blob(r, y > 1.3 ? 0x2c7a3c : 0x1f5e33, x, y, z, 1.15, 0.62, 1.15);
+    for (const [x, y, z] of [[1.15, 1.4, 0.45], [-0.95, 1.55, 0.7], [0.2, 2.38, -0.35], [-0.45, 1.2, -1.28], [0.35, 1.05, 1.28], [0.9, 0.85, -0.75]]) k.blob(0.1, 0xc22f24, x, y, z);
   }),
   // Rumpun murah untuk ladang luas.
   singkong: plant((k) => {
@@ -343,5 +353,128 @@ export const PLANTS = {
   batu: plant((k) => {
     k.blob(1.3, 0x77736c, 0, 0.4, 0, 1, 0.75, 1);
     k.blob(0.7, 0x8a857c, 1.1, 0.25, 0.4);
+  }),
+};
+
+// Tinggi tanaman mengikuti aslinya: tebu 3,5 m, jagung 2,3 m, nanas 1,1 m, rumput setengah meter.
+resized(PLANTS, {
+  tebu: [0.8, 0.72, 0.8], jagung: [0.8, 0.78, 0.8], nanas: [0.62, 0.62, 0.62], kopi: [0.85, 0.85, 0.85],
+  singkong: [0.85, 0.9, 0.85], semak: [0.75, 0.75, 0.75], rumput: [0.8, 0.55, 0.8], batu: [0.75, 0.75, 0.75],
+});
+
+// ---------- Perabot halaman dan isi pinggir jalan (ukuran dalam meter) ----------
+// Alas jemuran: terpal dengan hamparan hasil kebun.
+const drying = (tarp, a, b) => make((k) => {
+  k.box(2, 0.03, 3.4, tarp, 0, 0.17, 0);
+  for (let i = 0; i < 60; i++) k.box(0.14, 0.05, 0.14, i % 3 ? a : b, ((i * 37) % 17) / 10 - 0.8, 0.2, ((i * 53) % 31) / 10 - 1.5, 0, i);
+});
+
+export const DETAILS = {
+  pagarBambu: make((k) => {
+    for (let i = 0; i < 8; i++) k.box(0.07, 0.9, 0.04, i % 2 ? 0xc9a45c : 0xb08c48, -0.78 + i * 0.22, 0.45, 0);
+    for (const y of [0.3, 0.68]) k.box(1.75, 0.06, 0.05, 0x8a6a38, 0, y, 0.04);
+  }),
+  pagarTembok: make((k) => {
+    k.box(1.8, 0.55, 0.14, 0xe4ded0, 0, 0.27, 0);
+    k.box(1.8, 0.06, 0.18, 0x9c3a2c, 0, 0.57, 0);
+    for (let i = 0; i < 7; i++) k.box(0.05, 0.45, 0.05, 0x2f3339, -0.75 + i * 0.25, 0.82, 0);
+    k.box(0.22, 1.15, 0.22, 0xd8d0be, -0.9, 0.57, 0);
+  }),
+  motorParkir: make((k) => {
+    for (const z of [-0.62, 0.62]) k.cyl(0.29, 0.29, 0.1, 0x18191d, 0, 0.29, z, 10, 0, 0, Math.PI / 2);
+    k.box(0.24, 0.3, 0.9, 0x2563c9, 0, 0.55, -0.05);
+    k.box(0.2, 0.1, 0.62, 0x15161a, 0, 0.76, -0.24);
+    k.box(0.3, 0.5, 0.2, 0x2563c9, 0, 0.72, 0.46, -0.25);
+    k.box(0.62, 0.06, 0.06, 0x3a3f47, 0, 1.02, 0.5);
+    k.box(0.14, 0.16, 0.1, 0xf5efc8, 0, 0.88, 0.62);
+    k.box(0.12, 0.18, 0.5, 0x4a4f57, 0, 0.34, 0.02);
+  }),
+  jemuran: make((k) => {
+    for (const x of [-1.4, 1.4]) k.cyl(0.04, 0.05, 1.75, 0x8a6a48, x, 0.87, 0);
+    k.box(2.8, 0.02, 0.02, 0x3a3f47, 0, 1.68, 0);
+    [0xd9412f, 0xf4f1e6, 0x2a7ab0, 0xf4c430, 0x4f8a3f].forEach((c, i) => k.box(0.42, i % 2 ? 0.75 : 0.55, 0.03, c, -1 + i * 0.5, i % 2 ? 1.29 : 1.39, 0));
+  }),
+  toren: make((k) => {
+    for (const x of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) k.box(0.1, 2.6, 0.1, 0x6b7078, x, 1.3, z);
+    k.box(1.25, 0.08, 1.25, 0x4a4f57, 0, 2.62, 0);
+    k.cyl(0.58, 0.58, 1.15, 0xe8761f, 0, 3.25, 0, 10);
+    k.cyl(0.22, 0.5, 0.22, 0xc9641a, 0, 3.92, 0, 10);
+    k.box(0.06, 2.6, 0.06, 0xdde2e6, 0.56, 1.3, 0.56);
+  }),
+  bendera: make((k) => {
+    k.cyl(0.035, 0.045, 4.4, 0xd8dde2, 0, 2.2, 0);
+    k.box(1.05, 0.34, 0.02, 0xd1201f, 0.55, 4.18, 0);
+    k.box(1.05, 0.34, 0.02, 0xf6f4ee, 0.55, 3.84, 0);
+  }),
+  umbul: make((k) => {
+    for (const [i, c] of [0xd9412f, 0xf4c430, 0x2a9d8f].entries()) {
+      k.cyl(0.025, 0.03, 3.4, 0xc9a45c, 0, 1.7, (i - 1) * 1.1);
+      k.box(0.42, 1.9, 0.02, c, 0.22, 2.35, (i - 1) * 1.1, 0, 0, -0.05);
+    }
+  }),
+  kayuBakar: make((k) => {
+    for (let row = 0; row < 3; row++)
+      for (let i = 0; i < 6 - row; i++) k.cyl(0.11, 0.11, 0.8, i % 2 ? 0x7a5230 : 0x946a40, -0.6 + i * 0.23 + row * 0.115, 0.11 + row * 0.2, 0, 6, Math.PI / 2);
+    k.box(1.6, 0.05, 1, 0x8b8f94, 0, 0.72, 0, 0.12);
+  }),
+  parabola: make((k) => {
+    k.cyl(0.05, 0.06, 1.1, 0x6b7078, 0, 0.55, 0);
+    k.cyl(0.85, 0.28, 0.2, 0xbfc5cb, 0, 1.3, 0.1, 12, 0.85);
+    k.box(0.03, 0.03, 0.75, 0x3a3f47, 0, 1.62, 0.4, -0.65);
+  }),
+  potBunga: make((k) => {
+    for (let i = 0; i < 4; i++) {
+      k.cyl(0.14, 0.1, 0.24, i % 2 ? 0xb5553a : 0x3a3f47, i * 0.42 - 0.63, 0.12, 0, 8);
+      k.blob(0.17, i % 3 ? 0x3d8a34 : 0xc2487a, i * 0.42 - 0.63, 0.36, 0);
+    }
+  }),
+  sumur: make((k) => {
+    k.cyl(0.65, 0.68, 0.75, 0x9a948a, 0, 0.37, 0, 12);
+    k.cyl(0.48, 0.48, 0.05, 0x1f3238, 0, 0.76, 0, 12);
+    for (const x of [-0.65, 0.65]) k.box(0.08, 1.5, 0.08, 0x6e4a2c, x, 1.2, 0);
+    k.box(1.4, 0.08, 0.08, 0x6e4a2c, 0, 1.92, 0);
+    k.cyl(0.14, 0.11, 0.24, 0x2563a8, 0.25, 0.9, 0.5, 8);
+  }),
+  kandangAyam: make((k) => {
+    k.box(1.2, 0.55, 0.75, 0xa8854e, 0, 0.55, 0);
+    for (let i = 0; i < 8; i++) k.box(0.04, 0.55, 0.78, 0x6e4a2c, -0.55 + i * 0.157, 0.55, 0);
+    k.box(1.4, 0.06, 0.95, 0x7a4a32, 0, 0.9, 0, 0.1);
+    for (const x of [-0.55, 0.55]) k.box(0.07, 0.3, 0.07, 0x5c3d24, x, 0.15, 0);
+  }),
+  jemurKopi: drying(0x2b62a8, 0x7a2f1c, 0x4a2a14),
+  jemurGaplek: drying(0x2f3a42, 0xf0e8d0, 0xd9cda8),
+  jemurJagung: drying(0xc9641a, 0xf4c430, 0xe0a81c),
+  tbs: make((k) => {
+    for (let i = 0; i < 9; i++) {
+      const top = i > 5;
+      const x = top ? (i - 7) * 0.36 : ((i % 3) - 1) * 0.46, z = top ? 0 : i < 3 ? -0.24 : 0.24;
+      k.blob(0.28, i % 3 ? 0x5a1f14 : 0x8a3018, x, top ? 0.56 : 0.24, z, 1, 0.85, 1);
+      k.blob(0.12, 0xc9641a, x + 0.1, (top ? 0.56 : 0.24) + 0.16, z);
+    }
+  }),
+  karungTumpuk: make((k) => {
+    for (const [x, y, z] of [[-0.35, 0.2, 0], [0.38, 0.2, 0.05], [0, 0.55, 0]]) k.blob(0.42, y > 0.4 ? 0xd8cba0 : 0xc4b282, x, y, z, 1, 0.55, 0.75);
+  }),
+  patok: make((k) => {
+    k.box(0.3, 0.55, 0.18, 0xf2f0e8, 0, 0.27, 0);
+    k.box(0.3, 0.18, 0.18, 0xf2b928, 0, 0.62, 0);
+    k.box(0.18, 0.1, 0.19, 0x22252b, 0, 0.34, 0);
+  }),
+  rambu: make((k) => {
+    k.cyl(0.045, 0.055, 2.3, 0x9aa0a6, 0, 1.15, 0);
+    k.box(0.62, 0.62, 0.04, 0xf2c21b, 0, 2.45, 0, 0, 0, Math.PI / 4);
+    k.box(0.09, 0.3, 0.05, 0x17181c, -0.06, 2.4, 0.01);
+    k.box(0.26, 0.09, 0.05, 0x17181c, 0.05, 2.56, 0.01, 0, 0, 0.5);
+  }),
+  pengaman: make((k) => {
+    k.box(0.08, 0.28, 4.2, 0xc3c9cf, 0, 0.68, 0);
+    for (const z of [-1.6, 0, 1.6]) {
+      k.box(0.12, 0.8, 0.12, 0x6b7078, 0.08, 0.38, z);
+      k.box(0.1, 0.1, 0.14, 0xd1201f, 0, 0.68, z);
+    }
+  }),
+  selokan: make((k) => {
+    k.box(0.36, 0.03, 4, 0x33312a, 0, 0.045, 0);
+    for (const x of [-0.23, 0.23]) k.box(0.1, 0.09, 4, 0x8f8a80, x, 0.045, 0);
   }),
 };

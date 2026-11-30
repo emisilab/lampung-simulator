@@ -16,9 +16,15 @@ Keluargamu akan menggelar Begawi, dan Tamong butuh sembilan bekal dari sembilan 
 ## Isi game
 
 - 12 daerah, 9 misi, 12 pantun tersembunyi, dan 5 dermaga.
+- **Pustaka Lampung (`L`)**: knowledge base interaktif berisi data 15 kabupaten/kota, geografi, iklim & musim, masyarakat adat (Saibatin & Pepadun), kamus mini Dialek A & O, Aksara Had Lampung, wisata, kuliner, ekonomi, dan kuis wawasan.
 - Mini-game ulek seruit, sulam tapis, petik kopi, dan selancar.
 - Di jalan ada angkot, bus, truk kelebihan muatan, ayam, dan sapi. Di alam ada gajah dan lumba-lumba.
-- Cuaca berubah dan waktu berjalan dari siang ke malam. Hujan membuat jalan licin.
+- Tiga tingkat kesulitan (Pemula, Menengah, Sulit), pilihan waktu (pagi, siang, sore, malam, atau berjalan), dan cuaca (cerah, mendung, gerimis, hujan deras, berkabut). Bisa diganti di layar judul atau menu jeda. Di tingkat Sulit tidak ada lompat cepat.
+- Fisika kendaraan: aspal, jalan rusak, tanah, lumpur, sawah, pasir, dan air punya cengkeraman serta hambatan berbeda. Tabrakan memperhitungkan massa dan bahan. Ban bekas, drum, krat, kelapa, dan benda lepas lain bisa terpental atau menggelinding.
+- Lingkungan lebih rinci dengan ukuran dalam meter: pagar, jemuran, toren, selokan, patok, rambu, pagar pengaman, dan jemuran hasil panen. Jarak antardaerah dipadatkan.
+- Warga punya jadwal harian, berteduh saat hujan, dan bisa diajak ngobrol. Dua orang bisa diajak jadi teman jalan (tombol `G`), masing-masing dengan peran.
+- Sepeda, motor, mobil, pikap, angkot, bus, dan truk bisa dinaiki: disewa, dipinjam, atau dirampas. Merampas menurunkan nama baik, membuat warga mengejar, dan teman yang jujur akan pergi. Kendaraannya bisa dikembalikan.
+- Pilihan **Musim Lampung** (Hujan, Pancaroba, Kemarau) dan cuaca dinamis berbasis iklim mikro lokal (seperti kabut pagi Liwa). Hujan membuat jalan licin.
 - Motor perlu bensin. Ban bisa bocor kalau menghantam lubang saat ngebut.
 - Pada malam hari ada begal di ruas sepi. Tidak ada kekerasan atau senjata yang ditampilkan, dan fitur ini bisa dimatikan di menu jeda.
 - Dialog pilihan dengan rekaman suara, bisa dimainkan tanpa internet.
@@ -57,13 +63,15 @@ Build desktop saat ini baru dikonfigurasi untuk macOS.
 | `Shift` | Lari, tambah gas |
 | `Spasi` | Lompat, rem tangan |
 | `E` | Ngobrol, jajan, naik perahu |
-| `F` | Naik atau turun motor, panggil Si Jalu, turun perahu |
+| `F` | Naik atau turun kendaraan, panggil Si Jalu, cegat kendaraan lewat, turun perahu |
+| `G` | Rombongan teman jalan dan nama baik |
 | Klik-geser, `Q`, `R` | Putar kamera |
 | Scroll | Zoom |
-| `M` | Peta |
+| `M` | Peta, info daerah, dan lompat cepat |
 | `J` atau `Tab` | Buku misi |
+| `L` | Pustaka Lampung (knowledge base, kamus, dan kuis) |
 | `P` | Foto |
-| `T` | Majukan waktu |
+| `T` | Ganti waktu: pagi, siang, sore, malam |
 | `B` | Panggil tukang tambal ban atau minta antar bensin |
 | `K` | Klakson untuk minta tolong saat dikejar |
 | `H` | Bantuan |
@@ -84,11 +92,13 @@ Struktur kode:
 | Lokasi | Isi |
 |---|---|
 | `src/main.js` | Titik masuk dan loop game |
-| `src/core/` | Input, audio, pemutar suara |
+| `src/core/` | Input, audio, pemutar suara, fisika, data kendaraan |
 | `src/world/` | Peta, medan, jalan, bangunan, cuaca |
-| `src/actors/` | Pemain, kamera, hewan, kendaraan |
+| `src/actors/` | Pemain, kamera, hewan, lalu lintas, warga, kendaraan parkir |
 | `src/game/` | Cerita, misi, dialog, aturan jalanan, simpanan |
-| `src/ui/` | Tampilan antarmuka, peta, mini-game |
+| `src/data/` | Knowledge base terstruktur Provinsi Lampung (`lampung-kb.js`) |
+| `src/ui/` | Tampilan antarmuka, peta, mini-game, Pustaka Lampung |
+| `docs/knowledge-base/` | Dokumentasi riset lengkap Provinsi Lampung (geografi, iklim, adat, ekonomi, wisata) |
 | `src-tauri/` | Pembungkus aplikasi desktop |
 | `tools/` | Tes, perekam suara, pembuat ikon |
 

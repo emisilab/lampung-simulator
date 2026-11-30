@@ -1,4 +1,5 @@
-import { PLACES, ISLANDS } from '../world/geo.js';
+import { PLACES, VILLAGES, ISLANDS, RIVERS, LAKES, MOUNTAINS } from '../world/geo.js';
+import { placeProfile, regionById } from '../data/lampung-kb.js';
 import { h } from './ui.js';
 
 const SIZE = 640;
@@ -20,29 +21,63 @@ export class GameMap {
     c.width = c.height = SIZE;
     const g = c.getContext('2d');
     const img = g.createImageData(SIZE, SIZE);
+    const step = (BOUND * 2) / SIZE;
     for (let j = 0; j < SIZE; j++)
       for (let i = 0; i < SIZE; i++) {
-        const x = (i / SIZE) * BOUND * 2 - BOUND, z = (j / SIZE) * BOUND * 2 - BOUND;
+        const x = i * step - BOUND, z = j * step - BOUND;
         const hgt = this.world.y(x, z);
-        const rgb = hgt < -3 ? [22, 92, 122] : hgt < 0 ? [38, 128, 150] : hgt < 1.4 ? [224, 202, 140]
-          : hgt < 20 ? [108, 158, 70] : hgt < 60 ? [76, 128, 62] : hgt < 140 ? [60, 100, 58] : [140, 132, 112];
+        let rgb = hgt < -3.5 ? [20, 86, 116] : hgt < -0.8 ? [34, 118, 144] : hgt < 0 ? [58, 152, 170]
+          : hgt < 1.4 ? [226, 206, 148] : hgt < 16 ? [116, 166, 78] : hgt < 48 ? [88, 140, 68]
+            : hgt < 110 ? [64, 108, 60] : [136, 128, 112];
+        // Bayangan lereng (hillshading) ringan di daratan supaya pegunungan Bukit Barisan & Rajabasa tampak 3D.
+        if (hgt >= 0) {
+          const hx = this.world.y(x + 12, z) - this.world.y(x - 12, z);
+          const hz = this.world.y(x, z + 12) - this.world.y(x, z - 12);
+          const shade = Math.max(0.76, Math.min(1.22, 1 - (hx + hz) * 0.015));
+          rgb = rgb.map((v) => Math.min(255, Math.round(v * shade)));
+        }
         img.data.set([...rgb, 255], (j * SIZE + i) * 4);
       }
     g.putImageData(img, 0, 0);
+
+    // Sungai besar (Way Tulang Bawang, Way Seputih, Way Sekampung, Way Semangka).
     g.lineJoin = g.lineCap = 'round';
-    for (const [w, color] of [[3.6, '#3b2a1c'], [1.7, '#f6dc8a']]) {
-      g.lineWidth = w;
-      g.strokeStyle = color;
-      for (const road of this.world.terrain.roads) {
-        g.beginPath();
-        road.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](this.px(p.x), this.px(p.z)));
-        g.stroke();
-      }
+    g.strokeStyle = 'rgba(56, 162, 194, 0.85)';
+    g.lineWidth = 2.0;
+    for (const rv of RIVERS) {
+      g.beginPath();
+      rv.pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](this.px(p.x), this.px(p.z)));
+      g.stroke();
     }
-    // Ruas rusak ditandai merah-oranye.
-    g.lineWidth = 1.9;
-    g.strokeStyle = '#e0522a';
+
+    // Gambar jalan berdasarkan hierarki: desa dulu (tipis), provinsi (sedang), lalu lintas utama (lebar & tegas).
+    const styles = {
+      desa: [[2.5, '#59422e'], [1.25, '#f2e8cf']],
+      provinsi: [[4.0, '#442c1a'], [2.1, '#f4d97d']],
+      lintas: [[6.0, '#361f12'], [3.5, '#ffcf48'], [0.7, '#fff6cc']],
+    };
+    const drawTier = (kind) => {
+      const layers = styles[kind];
+      for (const [w, color] of layers) {
+        g.lineWidth = w;
+        g.strokeStyle = color;
+        this.world.terrain.roads.forEach((road, ri) => {
+          if (this.world.terrain.roadKind(ri) !== kind) return;
+          g.beginPath();
+          road.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](this.px(p.x), this.px(p.z)));
+          g.stroke();
+        });
+      }
+    };
+    drawTier('desa');
+    drawTier('provinsi');
+    drawTier('lintas');
+
+    // Ruas rusak ditandai merah-oranye sesuai ketebalan kelas jalannya.
     this.world.terrain.roads.forEach((road, ri) => {
+      const kind = this.world.terrain.roadKind(ri);
+      g.lineWidth = kind === 'lintas' ? 2.4 : kind === 'provinsi' ? 1.8 : 1.1;
+      g.strokeStyle = '#e0522a';
       for (let i = 1; i < road.length; i++) {
         if (this.world.potholes.levels[ri][i] < 2) continue;
         g.beginPath();
@@ -60,6 +95,20 @@ export class GameMap {
     g.fillStyle = fill;
     g.fill();
     g.lineWidth = 1.5;
+    g.strokeStyle = '#24140f';
+    g.stroke();
+  }
+
+  diamond(g, x, y, r, fill) {
+    g.beginPath();
+    g.moveTo(x, y - r);
+    g.lineTo(x + r, y);
+    g.lineTo(x, y + r);
+    g.lineTo(x - r, y);
+    g.closePath();
+    g.fillStyle = fill;
+    g.fill();
+    g.lineWidth = 1.2;
     g.strokeStyle = '#24140f';
     g.stroke();
   }
@@ -90,7 +139,7 @@ export class GameMap {
     g.beginPath();
     g.arc(R, R, R - 1, 0, Math.PI * 2);
     g.clip();
-    g.fillStyle = '#165c7a';
+    g.fillStyle = '#145674';
     g.fillRect(0, 0, S, S);
     g.translate(R, R);
     g.rotate(camYaw - Math.PI); // arah pandang selalu di atas
@@ -110,43 +159,217 @@ export class GameMap {
     this.arrow(g, R, R, player.heading + Math.PI - camYaw + 0, 9);
   }
 
-  // Peta besar dengan lompat cepat ke tempat yang sudah dikunjungi.
-  full({ player, visited, questMarks, target, onTravel }) {
+  // Peta besar interaktif: jalan lintas, jalan desa, sungai, gunung, 12 kota utama & 10 desa cabang.
+  full({ player, visited, questMarks, target, onTravel, onOpenPustaka, noTravel }) {
     const canvas = h('canvas', { width: SIZE, height: SIZE, class: 'bigmap' });
     const g = canvas.getContext('2d');
-    g.drawImage(this.base, 0, 0);
-    g.textAlign = 'center';
-    g.font = '700 11px "Avenir Next", sans-serif';
-    const text = (label, x, y, color = '#fff') => {
-      g.lineWidth = 3.5;
-      g.strokeStyle = 'rgba(20,12,8,.85)';
-      g.strokeText(label, x, y);
-      g.fillStyle = color;
-      g.fillText(label, x, y);
-    };
-    for (const i of ISLANDS) if (['krakatau', 'sebesi', 'tabuan'].includes(i.id)) text(i.name, this.px(i.x), this.px(i.z) + 24, '#cfefff');
-    for (const d of this.world.docks) {
-      g.fillStyle = '#8fe0ff';
-      g.fillRect(this.px(d.x) - 3.5, this.px(d.z) - 3.5, 7, 7);
-    }
-    for (const p of PLACES) {
-      const x = this.px(p.x), y = this.px(p.z), mark = questMarks[p.id];
-      this.dot(g, x, y, 5.5, mark === 'done' ? '#5ac46a' : mark === 'open' ? '#ffd23f' : visited.has(p.id) ? '#fff' : '#9a948c');
-      text(p.name, x, y - 10);
-    }
-    if (target) {
-      g.beginPath();
-      g.arc(this.px(target.x), this.px(target.z), 12, 0, Math.PI * 2);
-      g.strokeStyle = '#ffd23f';
-      g.lineWidth = 3;
-      g.stroke();
-    }
-    this.arrow(g, this.px(player.pos.x), this.px(player.pos.z), player.heading, 9);
+    const nearest = PLACES.reduce((best, p) => {
+      const d = Math.hypot(p.x - player.pos.x, p.z - player.pos.z);
+      return !best || d < best.d ? { d, p } : best;
+    }, null)?.p || PLACES[0];
+    let listTab = 'kota'; // 'kota' | 'desa'
+    let selected = { kind: 'place', item: nearest };
 
-    const list = h('div', { class: 'travel' }, h('h3', {}, 'Lompat cepat'),
-      PLACES.map((p) => h('button', { disabled: !visited.has(p.id), onclick: () => onTravel(p), title: p.desc },
-        visited.has(p.id) ? p.name : '??? belum dikunjungi')),
-      h('p', { class: 'legend' }, 'Kuning: ada misi · Hijau: selesai · Kotak biru: dermaga · Garis merah: jalan rusak parah'));
+    const peaks = MOUNTAINS.filter((m) => ['Gunung Pesagi', 'Gunung Tanggamus', 'Gunung Rajabasa'].includes(m.name));
+
+    const paintCanvas = () => {
+      g.drawImage(this.base, 0, 0);
+      g.textAlign = 'center';
+      const text = (label, x, y, color = '#fff', font = '700 11px "Avenir Next", sans-serif') => {
+        g.font = font;
+        g.lineWidth = 3.2;
+        g.strokeStyle = 'rgba(20,12,8,.85)';
+        g.strokeText(label, x, y);
+        g.fillStyle = color;
+        g.fillText(label, x, y);
+      };
+
+      // Label danau, gunung utama, dan pulau (offset rapi agar tidak bertumpuk).
+      for (const lk of LAKES) text(lk.name, this.px(lk.x) - 10, this.px(lk.z) + 4, '#b8ecff', 'italic 700 9.5px "Avenir Next", sans-serif');
+      const peakOff = { 'Gunung Pesagi': [0, -9], 'Gunung Tanggamus': [0, -10], 'Gunung Rajabasa': [22, -6] };
+      for (const m of peaks) {
+        const mx = this.px(m.x), my = this.px(m.z);
+        const [ox, oy] = peakOff[m.name] || [0, -8];
+        g.beginPath();
+        g.moveTo(mx, my - 5); g.lineTo(mx + 4.5, my + 3); g.lineTo(mx - 4.5, my + 3); g.closePath();
+        g.fillStyle = '#e7ddc6'; g.fill();
+        g.lineWidth = 1.2; g.strokeStyle = '#24140f'; g.stroke();
+        text(m.name.replace('Gunung ', 'Gn. '), mx + ox, my + oy, '#ebe2ce', '600 9px "Avenir Next", sans-serif');
+      }
+      const islOff = { krakatau: [0, 22], sebesi: [18, 16], pahawang: [-26, 14], tabuan: [0, 20] };
+      for (const i of ISLANDS) if (i.id in islOff) text(i.name, this.px(i.x) + islOff[i.id][0], this.px(i.z) + islOff[i.id][1], '#cfefff', '700 9.5px "Avenir Next", sans-serif');
+
+      // Dermaga
+      for (const d of this.world.docks) {
+        g.fillStyle = '#8fe0ff';
+        g.strokeStyle = '#12394a';
+        g.lineWidth = 1.2;
+        g.fillRect(this.px(d.x) - 3.8, this.px(d.z) - 3.8, 7.6, 7.6);
+        g.strokeRect(this.px(d.x) - 3.8, this.px(d.z) - 3.8, 7.6, 7.6);
+      }
+
+      // 10 Desa & Kawasan Cabang (belah ketupat oranye-krem di ujung jalan kecil).
+      const vilOff = {
+        talangindah: [-6, -9],
+        bagelen: [-16, 13],
+        canti: [-22, 10],
+        gigihiu: [-22, 10],
+        sekalabrak: [-22, -8],
+      };
+      for (const v of VILLAGES) {
+        const x = this.px(v.x), y = this.px(v.z);
+        if (selected.kind === 'village' && selected.item.id === v.id) {
+          g.beginPath();
+          g.arc(x, y, 9, 0, Math.PI * 2);
+          g.strokeStyle = '#fff';
+          g.lineWidth = 2.2;
+          g.stroke();
+        }
+        this.diamond(g, x, y, 4.4, '#ffab4c');
+        const shortName = v.name.replace(/^(Desa|Pekon|Kampung|Tiyuh|Situs)\s+/i, '').replace(/\s*\(.*\)/, '');
+        const [ox, oy] = vilOff[v.id] || [0, 13];
+        text(shortName, x + ox, y + oy, '#ffe3b3', '600 8.8px "Avenir Next", sans-serif');
+      }
+
+      // 12 Kota / Daerah Utama.
+      for (const p of PLACES) {
+        const x = this.px(p.x), y = this.px(p.z), mark = questMarks[p.id];
+        if (selected.kind === 'place' && selected.item.id === p.id) {
+          g.beginPath();
+          g.arc(x, y, 10.5, 0, Math.PI * 2);
+          g.strokeStyle = '#fff';
+          g.lineWidth = 2.5;
+          g.stroke();
+        }
+        this.dot(g, x, y, 5.6, mark === 'done' ? '#5ac46a' : mark === 'open' ? '#ffd23f' : visited.has(p.id) ? '#fff' : '#9a948c');
+        text(p.name, x, y - 10);
+      }
+
+      if (target) {
+        g.beginPath();
+        g.arc(this.px(target.x), this.px(target.z), 12.5, 0, Math.PI * 2);
+        g.strokeStyle = '#ffd23f';
+        g.lineWidth = 3;
+        g.stroke();
+      }
+      this.arrow(g, this.px(player.pos.x), this.px(player.pos.z), player.heading, 9);
+    };
+
+    const infoCard = h('div', { class: 'map-info' });
+    const tabBar = h('div', { class: 'map-tabs' });
+    const buttonsEl = h('div', { class: 'travel-list' });
+
+    const renderSidebar = () => {
+      paintCanvas();
+      tabBar.replaceChildren(
+        h('button', {
+          type: 'button',
+          class: listTab === 'kota' ? 'kb-pill active' : 'kb-pill',
+          onclick: () => { listTab = 'kota'; renderSidebar(); },
+        }, `Kota Utama (${PLACES.length})`),
+        h('button', {
+          type: 'button',
+          class: listTab === 'desa' ? 'kb-pill active' : 'kb-pill',
+          onclick: () => { listTab = 'desa'; renderSidebar(); },
+        }, `Desa & Wisata (${VILLAGES.length})`),
+      );
+
+      if (listTab === 'kota') {
+        buttonsEl.replaceChildren(
+          ...PLACES.map((p) => {
+            const seen = visited.has(p.id);
+            const active = selected.kind === 'place' && selected.item.id === p.id;
+            return h('button', {
+              type: 'button',
+              class: active ? 'selected' : '',
+              onclick: () => { selected = { kind: 'place', item: p }; renderSidebar(); },
+              ondblclick: () => !noTravel && seen && onTravel(p),
+              title: p.desc,
+            }, seen ? p.name : `${p.name} (belum)`);
+          }),
+        );
+      } else {
+        buttonsEl.replaceChildren(
+          ...VILLAGES.map((v) => {
+            const active = selected.kind === 'village' && selected.item.id === v.id;
+            return h('button', {
+              type: 'button',
+              class: active ? 'selected' : '',
+              onclick: () => { selected = { kind: 'village', item: v }; renderSidebar(); },
+              title: v.desc,
+            }, v.name);
+          }),
+        );
+      }
+
+      if (selected.kind === 'place') {
+        const p = selected.item;
+        const prof = placeProfile(p.id);
+        const seen = visited.has(p.id);
+        infoCard.replaceChildren(...[
+          h('b', {}, p.name),
+          prof?.region && h('small', {}, `${prof.region.name} · ${prof.climate?.name || ''} (${prof.climate?.temp || ''})`),
+          prof && h('p', {}, prof.fact),
+          prof && h('p', { class: 'map-tip' }, `Adat: ${prof.adat}`),
+          h('div', { class: 'map-actions' },
+            h('button', {
+              type: 'button',
+              class: 'big',
+              disabled: noTravel || !seen,
+              onclick: () => onTravel(p),
+            }, noTravel ? 'Sulit: tanpa lompat cepat' : seen ? 'Lompat cepat ke sini' : 'Kunjungi dulu untuk lompat'),
+            onOpenPustaka && h('button', {
+              type: 'button',
+              onclick: () => onOpenPustaka({ initialPlaceId: p.id }),
+            }, 'Buka di Pustaka (L)'),
+          ),
+        ].filter(Boolean));
+      } else {
+        const v = selected.item;
+        const reg = regionById(v.regionId);
+        infoCard.replaceChildren(...[
+          h('b', {}, v.name),
+          reg && h('small', {}, `Jalan Desa · ${reg.name}`),
+          h('p', {}, v.desc),
+          reg && h('p', { class: 'map-tip' }, `Adat wilayah: ${reg.adat}`),
+          h('div', { class: 'map-actions' },
+            h('span', { class: 'kb-badge' }, 'Tempuh lewat jalan kecil desa'),
+            onOpenPustaka && reg && h('button', {
+              type: 'button',
+              onclick: () => onOpenPustaka({ initialRegionId: reg.id }),
+            }, 'Buka di Pustaka (L)'),
+          ),
+        ].filter(Boolean));
+      }
+    };
+
+    canvas.addEventListener('click', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const cx = ((e.clientX - rect.left) / rect.width) * SIZE;
+      const cy = ((e.clientY - rect.top) / rect.height) * SIZE;
+      let hit = null, best = 24;
+      for (const p of PLACES) {
+        const d = Math.hypot(this.px(p.x) - cx, this.px(p.z) - cy);
+        if (d < best) { best = d; hit = { kind: 'place', item: p }; }
+      }
+      for (const v of VILLAGES) {
+        const d = Math.hypot(this.px(v.x) - cx, this.px(v.z) - cy);
+        if (d < best) { best = d; hit = { kind: 'village', item: v }; }
+      }
+      if (hit) {
+        selected = hit;
+        listTab = hit.kind === 'place' ? 'kota' : 'desa';
+        renderSidebar();
+      }
+    });
+
+    renderSidebar();
+    const list = h('div', { class: 'travel' },
+      h('h3', {}, noTravel ? 'Peta & Info Daerah' : 'Daerah, Desa & Lompat Cepat'),
+      infoCard,
+      tabBar,
+      buttonsEl,
+      h('p', { class: 'legend' }, 'Garis emas tebal: Jalan Lintas · Garis tipis: Jalan Desa · Belah ketupat oranye: Desa/Wisata · Kuning: misi · Hijau: selesai · Biru: dermaga · Merah: rusak parah'));
     return h('div', { class: 'mapwrap' }, canvas, list);
   }
 }

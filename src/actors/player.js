@@ -2,9 +2,17 @@ import * as THREE from 'three';
 import { person, animatePerson, sit, motorbike, boat } from '../world/models.js';
 import { clamp, damp, angleDamp } from '../core/math.js';
 import { WORLD_HALF, ISLANDS } from '../world/geo.js';
+import { G, MATERIALS, surfaceAt, motorAccel, cornering, leanAngle, collide } from '../core/physics.js';
+import { DIFFICULTY } from '../game/modes.js';
+import { DIRT, BROKEN } from '../world/roaddamage.js';
+import { waveHeight } from '../world/waves.js';
+import { VEHICLES } from '../core/vehicles.js';
 
 const DEEP = -0.9; // batas air yang tidak bisa dilalui jalan kaki
 const SHALLOW = -0.7; // batas perahu
+const FOOT_MASS = 65;
+const RADIUS = { foot: 0.34, motor: 0.55 };
+const CROPS = { sawah: 'sawah', singkong: 'semak', tebu: 'semak', jagung: 'semak', nanas: 'semak', kopi: 'semak' };
 
 export class Player {
   constructor(world, scene) {
@@ -12,7 +20,8 @@ export class Player {
     this.scene = scene;
     this.pos = new THREE.Vector3();
     this.heading = 0;
-    this.speed = 0;
+    this.speed = 0; // searah hadap
+    this.side = 0; // kecepatan menyamping (tergelincir)
     this.vy = 0;
     this.grounded = true;
     this.mode = 'foot';
@@ -20,20 +29,33 @@ export class Player {
     this.jumpBoost = 0;
     this.hat = null;
     this.tire = 100;
-    this.roadMode = 'asli';
-    this.impact = null; // dibaca game untuk suara dan efek
+    this.rules = DIFFICULTY.menengah;
+    this.impact = null; // lubang, dibaca game untuk suara dan efek
+    this.crash = null; // tabrakan, dibaca game
     this.lastHole = null;
     this.joltY = 0;
     this.joltVel = 0;
     this.wet = 0; // basahnya jalan, diisi dari cuaca
     this.surface = 0; // tingkat kerusakan jalan di bawah roda
+    this.ground = surfaceAt('aspal', 0);
     this.fallen = 0; // detik tersisa setelah terpeleset
     this.fuel = 100;
     this.fallCooldown = 0;
-    this.slide = 0;
+    this.steer = 0;
+    this.yawRate = 0;
+    this.lean = 0;
+    this.dive = 0; // anggukan depan saat rem atau gas
+    this.accel = 0;
+    this.skid = 0;
+    this.air = 0;
+    this.wobbleTime = 0;
 
-    this.motor = motorbike();
+    this.motor = motorbike(); // badan kendaraan yang sedang dipakai; Si Jalu kalau tidak ada yang lain
     this.motorYaw = 0;
+    this.spec = VEHICLES.motor; // spesifikasi kendaraan yang sedang dinaiki (core/vehicles.js)
+    this.jalu = { id: 'jalu', kind: 'motor', spec: VEHICLES.motor, mesh: this.motor, owner: 'player', fuel: 100, tire: 100, rented: false, stolen: false };
+    this.ride = null; // kendaraan yang sedang dinaiki, null kalau berjalan kaki
+    this.onRelease = null; // dipanggil dengan kendaraan selain Si Jalu yang baru ditinggalkan
     this.boatMesh = boat(0xe8661f);
     this.boatMesh.visible = false;
     scene.add(this.motor, this.boatMesh);
@@ -47,14 +69,20 @@ export class Player {
     this.scene.add(this.model);
   }
 
+  stop() {
+    this.speed = this.side = this.vy = this.yawRate = this.steer = 0;
+  }
+
   teleport(x, z, heading = this.heading) {
+    this.release();
     this.mode = 'foot';
     this.boatMesh.visible = false;
     this.pos.set(x, this.world.ground(x, z), z);
     this.heading = heading;
-    this.speed = this.vy = 0;
+    this.stop();
     this.fallen = 0;
-    this.parkMotor(x + 2.2, z + 0.5, heading);
+    this.grounded = true;
+    this.parkMotor(x + Math.cos(heading) * 1.4, z - Math.sin(heading) * 1.4, heading);
   }
 
   parkMotor(x, z, yaw) {
@@ -67,27 +95,61 @@ export class Player {
     return Math.hypot(this.motor.position.x - this.pos.x, this.motor.position.z - this.pos.z);
   }
 
+  // Naik kendaraan apa pun: Si Jalu, mobil sewaan, angkot rampasan.
+  takeRide(v) {
+    if (v !== this.jalu) this.jalu.tire = this.tire;
+    this.ride = v;
+    this.spec = v.spec;
+    this.motor = v.mesh;
+    this.tire = v === this.jalu ? this.tire : v.tire;
+    this.motorYaw = v.mesh.rotation.y;
+    this.seat();
+  }
+
+  // Berhenti memakai kendaraan sekarang dan kembali ke Si Jalu sebagai motor sendiri.
+  release() {
+    const v = this.ride;
+    if (v && v !== this.jalu) {
+      v.tire = this.tire;
+      this.tire = this.jalu.tire;
+      this.onRelease?.(v);
+    }
+    this.ride = null;
+    this.spec = VEHICLES.motor;
+    this.motor = this.jalu.mesh;
+    this.model.visible = true;
+    this.model.rotation.set(0, this.heading, 0);
+  }
+
   mount() {
+    this.takeRide(this.jalu);
+  }
+
+  seat() {
     this.mode = 'motor';
     this.heading = this.motorYaw;
     this.pos.set(this.motor.position.x, this.motor.position.y, this.motor.position.z);
-    this.speed = 0;
+    this.stop();
+    this.grounded = true;
+    this.lean = this.dive = 0;
   }
 
   dismount() {
-    const sx = Math.cos(this.heading), sz = -Math.sin(this.heading);
+    const out = this.spec.radius + 0.45;
+    const sx = Math.cos(this.heading) * out, sz = -Math.sin(this.heading) * out;
     this.parkMotor(this.pos.x, this.pos.z, this.heading);
     this.mode = 'foot';
-    this.pos.x += sx * 1.6;
-    this.pos.z += sz * 1.6;
-    this.speed = 0;
+    this.pos.x += sx;
+    this.pos.z += sz;
+    this.stop();
+    this.release();
   }
 
   board(dock) {
     this.mode = 'boat';
     this.pos.set(dock.x + dock.dx * 36, 0, dock.z + dock.dz * 36);
     this.heading = dock.rot;
-    this.speed = 0;
+    this.stop();
     this.boatMesh.visible = true;
   }
 
@@ -112,8 +174,46 @@ export class Player {
     this.mode = 'foot';
     this.boatMesh.visible = false;
     this.pos.set(spot.x, this.world.ground(spot.x, spot.z), spot.z);
-    this.speed = 0;
-    this.parkMotor(spot.x + 2, spot.z, this.heading);
+    this.stop();
+    this.parkMotor(spot.x + 1.4, spot.z, this.heading);
+  }
+
+  // Kecepatan dalam koordinat dunia, dan sebaliknya.
+  velocity() {
+    const s = Math.sin(this.heading), c = Math.cos(this.heading);
+    return { x: s * this.speed - c * this.side, z: c * this.speed + s * this.side };
+  }
+
+  setVelocity(v) {
+    const s = Math.sin(this.heading), c = Math.cos(this.heading);
+    this.speed = v.x * s + v.z * c;
+    this.side = -v.x * c + v.z * s;
+  }
+
+  // Jenis permukaan di bawah kaki atau roda.
+  readSurface() {
+    const { x, z } = this.pos;
+    const h = this.world.ground(x, z);
+    const onRoad = this.world.terrain.onRoad(x, z, 4.1);
+    this.surface = onRoad ? this.world.potholes.roughness(x, z) : 0;
+    let name;
+    if (h < -0.05) name = 'air';
+    else if (onRoad) name = this.surface === DIRT ? 'tanah' : this.surface >= BROKEN ? 'rusak' : 'aspal';
+    else if (this.world.terrain.onRoad(x, z, 5.6)) name = 'tanah'; // bahu tanah merah
+    else if (h < 1.3) name = 'pasir';
+    else name = CROPS[this.world.zoneAt(x, z)] || 'rumput';
+    return (this.ground = surfaceAt(name, this.wet));
+  }
+
+  fall(kind) {
+    if (!this.spec.twoWheel) return false; // roda empat tidak terguling
+    if (this.fallen > 0 || this.fallCooldown > 0) return false;
+    this.fallen = 2.4;
+    this.fallCooldown = 20;
+    this.speed *= 0.35;
+    this.side *= 0.35;
+    this.fellBy = kind;
+    return true;
   }
 
   update(dt, input, camYaw, time) {
@@ -121,129 +221,244 @@ export class Player {
     this.jumpBoost = Math.max(0, this.jumpBoost - dt);
     const axis = input.axis();
     this.fallCooldown -= dt;
-    if (this.fallen > 0) {
-      // Terpeleset: motor rebah, pemain duduk sebentar lalu bangkit.
+    if (this.mode === 'boat') this.updateBoat(dt, input, axis);
+    else if (this.fallen > 0) {
+      // Terpeleset: motor rebah dan meluncur sebentar, lalu pemain bangkit.
       this.fallen -= dt;
-      this.speed = damp(this.speed, 0, 6, dt);
+      const v = this.velocity(), now = Math.hypot(v.x, v.z), next = Math.max(0, now - 7 * dt);
+      this.speed *= now ? next / now : 0;
+      this.side *= now ? next / now : 0;
+      this.move(dt, this.spec.radius, this.spec.mass);
     } else if (this.mode === 'foot') this.updateFoot(dt, input, axis, camYaw);
-    else this.updateRide(dt, input, axis);
+    else this.updateMotor(dt, input, axis);
     this.pos.x = clamp(this.pos.x, -WORLD_HALF - 80, WORLD_HALF + 80);
     this.pos.z = clamp(this.pos.z, -WORLD_HALF - 80, WORLD_HALF + 120);
     this.sync(dt, axis, time);
   }
 
+  // Gerakkan, lalu selesaikan benturan dengan benda diam dan benda lepas.
+  move(dt, radius, mass) {
+    const v = this.velocity();
+    const steps = Math.max(1, Math.ceil((Math.hypot(v.x, v.z) * dt) / 0.35));
+    let changed = false;
+    for (let i = 0; i < steps; i++) {
+      this.pos.x += (v.x * dt) / steps;
+      this.pos.z += (v.z * dt) / steps;
+      for (const c of this.world.contacts(this.pos, radius)) {
+        this.pos.x += c.nx * c.depth;
+        this.pos.z += c.nz * c.depth;
+        if (c.soft) {
+          // Semak, pisang, dan bambu bisa diterobos tapi menahan laju.
+          const keep = Math.exp(-c.soft * dt * 3);
+          v.x *= keep;
+          v.z *= keep;
+          changed = true;
+          continue;
+        }
+        const m = MATERIALS[c.material] || MATERIALS.tembok;
+        const hit = collide(v, { x: 0, z: 0 }, c.nx, c.nz, mass, Infinity, m.e, m.friction);
+        if (hit > 0) {
+          changed = true;
+          this.bang(hit, c.material, c.nx, c.nz);
+        }
+      }
+    }
+    if (this.world.props) {
+      const kick = this.world.props.push(this.pos, radius, v, mass);
+      if (kick.speed > 0.2) {
+        changed = true;
+        if (this.mode === 'motor' && kick.body.def.mass > 40 && kick.speed > 5) this.bang(kick.speed * 0.55, 'kayu', 0, 0);
+      }
+    }
+    if (changed) this.setVelocity(v);
+  }
+
+  // Dipanggil saat membentur sesuatu dengan kecepatan tegak lurus `speed`.
+  bang(speed, material, nx, nz) {
+    if (this.mode !== 'motor' || speed < 2.5) return;
+    // Menyerempet membuat arah motor ikut terbelok menyusuri benda.
+    const along = this.velocity();
+    if ((nx || nz) && Math.hypot(along.x, along.z) > 3 && speed < 8) this.heading = angleDamp(this.heading, Math.atan2(along.x, along.z), 6, 0.1);
+    this.joltVel += Math.min(3, speed * 0.28);
+    const fell = speed > this.rules.crashFall && this.fall('tabrak');
+    if (speed > 6) this.tire = Math.max(0, this.tire - (speed - 6) * 0.8 * this.rules.tireWear * this.spec.shock);
+    if (!this.crash || this.crash.speed < speed) this.crash = { speed, material, fell };
+  }
+
   updateFoot(dt, input, axis, camYaw) {
     const moving = axis.x || axis.y;
     const run = input.down('ShiftLeft', 'ShiftRight');
-    const top = (run ? 13 : 7) * (this.boost > 0 ? 1.45 : 1);
-    this.speed = damp(this.speed, moving ? top : 0, 12, dt);
+    const ground = this.readSurface();
+    const drag = ground.name === 'air' ? 0.45 : ground.name === 'sawah' ? 0.5 : ground.name === 'semak' ? 0.75 : ground.name === 'tanah' && this.wet > 0.5 ? 0.8 : 1;
+    const grade = this.grade();
+    let top = (run ? 5.6 : 2.4) * (this.boost > 0 ? 1.35 : 1) * drag;
+    top *= clamp(1 - Math.max(0, grade) * 0.9, 0.55, 1);
+    // Tanah licin membuat langkah lebih lambat berubah arah dan berhenti.
+    const response = 4 + ground.mu * 10;
     if (moving) {
       const target = camYaw + Math.atan2(-axis.x, axis.y);
-      this.heading = angleDamp(this.heading, target, 14, dt);
+      this.heading = angleDamp(this.heading, target, 12, dt);
     }
+    this.speed = damp(this.speed, moving ? top : 0, this.grounded ? response : 0.6, dt);
+    this.side = damp(this.side, 0, response, dt);
     const before = this.pos.clone();
-    this.pos.x += Math.sin(this.heading) * this.speed * dt;
-    this.pos.z += Math.cos(this.heading) * this.speed * dt;
-    this.world.resolve(this.pos, 0.55);
-    const g = this.world.ground(this.pos.x, this.pos.z);
-    if (g < DEEP) {
+    this.move(dt, RADIUS.foot, FOOT_MASS);
+    if (this.world.ground(this.pos.x, this.pos.z) < DEEP) {
       this.pos.x = before.x;
       this.pos.z = before.z;
-      this.speed = 0;
+      this.speed = this.side = 0;
     }
     if (this.grounded && input.hit('Space')) {
-      this.vy = this.jumpBoost > 0 ? 15 : 9;
+      this.vy = this.jumpBoost > 0 ? 5.6 : 3.7; // lompat sekitar 0,7 m
       this.grounded = false;
     }
     const floor = Math.max(this.world.ground(this.pos.x, this.pos.z), -0.75);
-    this.vy -= 26 * dt;
+    this.vy -= G * dt;
     this.pos.y += this.vy * dt;
     // Tempel ke tanah saat berjalan menurun.
-    if (this.pos.y <= floor || (this.grounded && this.pos.y - floor < 0.8)) {
+    if (this.pos.y <= floor || (this.grounded && this.pos.y - floor < 0.45)) {
       this.pos.y = floor;
       this.vy = 0;
       this.grounded = true;
     } else this.grounded = false;
   }
 
-  updateRide(dt, input, axis) {
-    const sailing = this.mode === 'boat';
-    const onRoad = !sailing && this.world.terrain.onRoad(this.pos.x, this.pos.z);
-    this.surface = sailing ? 0 : onRoad ? this.world.potholes.roughness(this.pos.x, this.pos.z) : 0;
-    const dirt = this.surface === 3;
-    const wet = sailing ? 0 : this.wet;
-    let top = sailing ? 30 : !onRoad ? 23 - wet * 5 : dirt ? 27 - wet * 9 : 34 - wet * 3;
-    if (input.down('ShiftLeft', 'ShiftRight')) top *= 1.2;
-    if (this.boost > 0) top *= 1.3;
-    const flat = !sailing && this.tire <= 0;
-    if (flat) top = 9;
-    if (!sailing && this.fuel <= 0) top = 4; // didorong
-    if (axis.y > 0) this.speed = Math.min(top, this.speed + (sailing ? 11 : 19 - wet * (dirt ? 8 : 3)) * dt);
-    else if (axis.y < 0) this.speed = Math.max(-7, this.speed - (34 - wet * 12) * dt);
-    else this.speed = damp(this.speed, 0, sailing ? 0.7 : 1.1, dt);
-    if (this.speed > top) this.speed = damp(this.speed, top, 3, dt);
-    if (input.down('Space')) this.speed = damp(this.speed, 0, 5, dt);
+  grade() {
+    const s = Math.sin(this.heading), c = Math.cos(this.heading);
+    return (this.world.ground(this.pos.x + s * 1.2, this.pos.z + c * 1.2) - this.world.ground(this.pos.x - s * 1.2, this.pos.z - c * 1.2)) / 2.4;
+  }
 
-    const grip = clamp(Math.abs(this.speed) / 6, 0, 1) * (this.speed < 0 ? -1 : 1);
-    this.heading -= axis.x * (sailing ? 1.25 : 2.1 - wet * 0.25) * grip * dt;
-    // Ban belakang geal-geol di jalan licin, paling terasa di lumpur.
-    const slick = this.roadMode === 'santai' ? 0 : wet * (dirt ? 1 : axis.x ? 0.32 : 0.06);
-    this.slide += dt * (5 + Math.abs(this.speed) * 0.15);
-    if (slick && Math.abs(this.speed) > 8) this.heading += Math.sin(this.slide) * Math.sin(this.slide * 0.37) * slick * 0.42 * dt;
+  updateMotor(dt, input, axis) {
+    const ground = this.readSurface();
+    const flat = this.tire <= 0;
+    const airborne = !this.grounded;
+    const handbrake = input.down('Space');
+    const was = this.speed;
+    this.steer = damp(this.steer, axis.x, axis.x ? 6.5 : 9, dt);
 
-    const before = this.pos.clone();
-    this.pos.x += Math.sin(this.heading) * this.speed * dt;
-    this.pos.z += Math.cos(this.heading) * this.speed * dt;
-    if (sailing) {
-      const bx = this.pos.x + Math.sin(this.heading) * 3, bz = this.pos.z + Math.cos(this.heading) * 3;
-      if (this.world.y(bx, bz) > SHALLOW && this.speed > 0 || this.world.y(this.pos.x, this.pos.z) > SHALLOW) {
-        this.pos.copy(before);
-        this.speed *= -0.2;
+    if (!airborne) {
+      const grip = { ...ground, mu: ground.mu * this.rules.grip * (flat ? 0.6 : 1) };
+      let throttle = axis.y > 0 ? 1 : 0;
+      let brake = axis.y < 0 && this.speed > 0.4 ? 1 : 0;
+      let boost = input.down('ShiftLeft', 'ShiftRight') ? 1.25 : 1;
+      if (this.boost > 0) boost *= 1.3;
+      const surface = flat ? { ...grip, roll: grip.roll + 3.2 } : grip;
+      if (this.fuel <= 0) {
+        // Mesin mati: motor didorong pelan.
+        this.speed = damp(this.speed, axis.y * 1.6, 2, dt);
+      } else if (axis.y < 0 && this.speed <= 0.4) {
+        this.speed = damp(this.speed, -1.6, 3, dt); // mundur didorong kaki
+      } else {
+        const next = this.speed + motorAccel(this.speed, { throttle, brake, surface, grade: this.grade(), boost, handbrake, spec: this.spec }) * dt;
+        // Hambatan tidak boleh membalik arah gerak.
+        this.speed = this.speed > 0 && next < 0 && !throttle ? 0 : next;
       }
-      this.pos.y = 0;
+      if (!throttle && Math.abs(this.speed) < 0.25) this.speed = 0;
+
+      const turn = cornering(this.speed, this.steer, grip, this.rules.assist, handbrake && Math.abs(this.speed) > 4, this.spec.turnRadius, this.spec.maxYaw);
+      this.yawRate = turn.yaw;
+      this.heading -= turn.yaw * dt;
+      this.side += turn.slide * -Math.sign(this.steer) * dt * 0.75;
+      // Roda belakang geal-geol di lumpur dan jalan licin.
+      this.wobbleTime += dt * (4 + Math.abs(this.speed) * 0.22);
+      const slick = clamp((0.5 - grip.mu) * 3, 0, 1) * this.rules.wobble;
+      if (slick && Math.abs(this.speed) > 5) {
+        const sway = Math.sin(this.wobbleTime) * Math.sin(this.wobbleTime * 0.37) * slick;
+        this.heading += sway * 0.3 * dt;
+        this.side += sway * 2.4 * dt;
+      }
+      // Ban menggigit kembali: geseran samping habis sesuai daya cengkeram.
+      const bite = grip.mu * G * (handbrake ? 0.35 : 0.9) * dt;
+      this.side = Math.abs(this.side) <= bite ? 0 : this.side - Math.sign(this.side) * bite;
+      this.skid = Math.max(Math.abs(this.side) / 3, (handbrake || (brake && ground.mu < 0.6)) && Math.abs(this.speed) > 5 ? 0.6 : 0);
+      if (Math.abs(this.side) > 4.2 && this.rules.crashFall < Infinity && this.fall('selip')) this.crash = { speed: 6, material: 'tanah', fell: true };
     } else {
-      this.bumped = this.world.resolve(this.pos, 0.9) && Math.abs(this.speed) > 12;
-      if (this.bumped) this.speed *= 0.25;
-      const g = this.world.ground(this.pos.x, this.pos.z);
-      if (g < -0.35) {
-        this.pos.x = before.x;
-        this.pos.z = before.z;
-        this.speed = 0;
+      this.skid = 0;
+      this.yawRate = 0;
+    }
+
+    this.accel = damp(this.accel, clamp((this.speed - was) / dt, -12, 8), 8, dt);
+    const before = this.pos.clone();
+    this.move(dt, this.spec.radius, this.spec.mass);
+    if (this.world.ground(this.pos.x, this.pos.z) < -0.35) {
+      this.pos.x = before.x;
+      this.pos.z = before.z;
+      this.speed = this.side = 0;
+    }
+    this.suspend(dt, before);
+    if (this.grounded) this.checkPothole(dt, flat);
+  }
+
+  // Motor mengikuti tanah, dan melayang bila tanah turun lebih cepat daripada gravitasi.
+  suspend(dt, before) {
+    const floor = this.world.ground(this.pos.x, this.pos.z);
+    const climb = (floor - this.world.ground(before.x, before.z)) / dt;
+    this.vy -= G * dt;
+    const free = this.pos.y + this.vy * dt;
+    if (free <= floor + 0.04) {
+      if (!this.grounded && this.air > 0.18) {
+        const slam = Math.max(0, climb - this.vy);
+        this.joltVel += Math.min(3.2, slam * 0.5);
+        if (slam > 4) this.crash = { speed: slam * 0.7, material: 'tanah', fell: slam > this.rules.crashFall && this.fall('mendarat') };
       }
-      this.pos.y = damp(this.pos.y, this.world.ground(this.pos.x, this.pos.z), 22, dt);
-      this.checkPothole(dt, flat);
+      this.pos.y = floor;
+      this.vy = clamp(climb, -6, 3.5);
+      this.grounded = true;
+      this.air = 0;
+    } else {
+      this.pos.y = free;
+      this.air += dt;
+      this.grounded = free - floor < 0.1;
     }
   }
 
   checkPothole(dt, flat) {
-    const road = this.world.potholes;
-    const fx = this.pos.x + Math.sin(this.heading) * 0.95, fz = this.pos.z + Math.cos(this.heading) * 0.95;
+    const road = this.world.potholes, rules = this.rules;
+    const fx = this.pos.x + Math.sin(this.heading) * 0.65, fz = this.pos.z + Math.cos(this.heading) * 0.65;
     const hole = road.at(fx, fz);
     const pace = Math.abs(this.speed);
-    const easy = this.roadMode === 'santai';
-    if (hole && hole !== this.lastHole && pace > 2.5) {
-      const strength = clamp(pace / 28, 0.15, 1) * hole.depth;
-      this.speed *= 1 - (easy ? 0.14 : 0.34) * strength;
-      this.joltVel += strength * (easy ? 2.6 : 5.4);
-      if (!easy) this.heading += (Math.random() - 0.5) * 0.2 * strength;
-      if (!easy && pace > 14 && this.tire > 0) this.tire = Math.max(0, this.tire - strength * 5.5);
+    if (hole && hole !== this.lastHole && pace > 2) {
+      const strength = clamp(pace / 20, 0.15, 1) * hole.depth * this.spec.shock;
+      this.speed *= 1 - 0.3 * strength * rules.holeDrag;
+      this.joltVel += strength * 2.6 * rules.holeDrag;
+      this.heading += (Math.random() - 0.5) * 0.18 * strength * rules.wobble;
+      if (pace > 10 && this.tire > 0) this.tire = Math.max(0, this.tire - strength * 5.5 * rules.tireWear);
       const flooded = hole.wet || this.wet > 0.5;
       this.impact = { strength, wet: flooded, x: fx, y: hole.y, z: fz };
-      if (!easy && flooded && hole.depth > 0.75 && pace > 26 && this.fallCooldown <= 0 && Math.random() < 0.3) {
-        this.fallen = 2.4;
-        this.fallCooldown = 75;
-        this.speed *= 0.3;
-        this.impact.fell = true;
-      }
+      if (flooded && hole.depth > 0.75 && pace > 18 && Math.random() < rules.wetFall && this.fall('lubang')) this.impact.fell = true;
     }
     this.lastHole = hole;
     // Getaran halus di ruas rusak, goyang kalau ban bocor.
-    const rough = road.roughness(this.pos.x, this.pos.z);
-    if (rough && pace > 5) this.joltVel += (Math.random() - 0.5) * rough * pace * (easy ? 0.012 : 0.028);
+    if (this.surface && pace > 4) this.joltVel += (Math.random() - 0.5) * this.surface * pace * 0.017 * this.spec.shock;
     if (flat && pace > 1) {
-      this.joltVel += (Math.random() - 0.5) * 0.7;
-      this.heading += Math.sin(performance.now() / 90) * 0.35 * dt;
+      this.joltVel += (Math.random() - 0.5) * 0.45;
+      this.heading += Math.sin(performance.now() / 90) * 0.3 * dt;
     }
+  }
+
+  updateBoat(dt, input, axis) {
+    const top = input.down('ShiftLeft', 'ShiftRight') ? 17 : 14;
+    // Hambatan air naik kuadrat; mesin tempel mendorong lembut.
+    const thrust = axis.y > 0 ? 4.2 : axis.y < 0 ? -2.4 : 0;
+    const resist = this.speed * Math.abs(this.speed) * (4.2 / (top * top)) + this.speed * 0.12;
+    this.speed += (thrust - resist) * dt;
+    this.steer = damp(this.steer, axis.x, 2.6, dt);
+    this.yawRate = this.steer * clamp(this.speed / 5, -0.6, 1) * 0.85;
+    this.heading -= this.yawRate * dt;
+    // Di air perahu masih terdorong ke arah lama sesudah berbelok.
+    this.side -= this.yawRate * this.speed * dt * 0.7;
+    this.side = damp(this.side, 0, 1.7, dt);
+    const before = this.pos.clone(), v = this.velocity();
+    this.pos.x += v.x * dt;
+    this.pos.z += v.z * dt;
+    const bx = this.pos.x + Math.sin(this.heading) * 3, bz = this.pos.z + Math.cos(this.heading) * 3;
+    if ((this.world.y(bx, bz) > SHALLOW && this.speed > 0) || this.world.y(this.pos.x, this.pos.z) > SHALLOW) {
+      this.pos.copy(before);
+      this.speed *= -0.25;
+      this.side = 0;
+    }
+    this.pos.y = 0;
+    this.grounded = true;
   }
 
   sync(dt, axis, time) {
@@ -255,37 +470,44 @@ export class Player {
     const m = this.model;
     m.position.copy(this.pos);
     m.rotation.set(0, this.heading, 0);
+    if (this.mode !== 'motor') m.visible = true;
     if (this.mode === 'foot') {
-      animatePerson(m, dt, this.speed);
+      animatePerson(m, dt, this.speed * 2.2);
     } else if (this.mode === 'motor') {
-      const lean = -axis.x * clamp(this.speed / 34, 0, 1) * -0.32;
-      const f = this.world.ground(this.pos.x + Math.sin(this.heading), this.pos.z + Math.cos(this.heading));
-      const r = this.world.ground(this.pos.x - Math.sin(this.heading), this.pos.z - Math.cos(this.heading));
-      const pitch = -Math.atan2(f - r, 2);
-      const kick = pitch - this.joltY * 0.28;
-      const wobble = lean + this.joltY * 0.16;
-      this.motor.position.copy(this.pos);
-      this.motor.position.y += this.joltY;
+      const s = Math.sin(this.heading), c = Math.cos(this.heading);
+      const pitch = this.grounded ? -Math.atan(this.grade()) : clamp(-this.vy * 0.04, -0.25, 0.25);
+      this.dive = damp(this.dive, clamp(-this.accel * 0.012, -0.06, 0.09), 7, dt);
+      this.lean = damp(this.lean, leanAngle(this.speed, this.yawRate) * (this.spec.twoWheel ? 1 : 0.18) + clamp(this.side * 0.05, -0.2, 0.2), 9, dt);
       const down = this.fallen > 0 ? clamp(Math.min((2.4 - this.fallen) * 6, this.fallen * 2.5), 0, 1) : 0;
-      this.motor.rotation.set(kick, this.heading, wobble + down * 1.35, 'YXZ');
+      const kick = pitch + this.dive - this.joltY * 0.2;
+      const roll = this.lean + this.joltY * 0.14 + down * 1.35;
+      this.motor.position.copy(this.pos);
+      this.motor.position.y += this.joltY * 0.55;
+      this.motor.rotation.set(kick, this.heading, roll, 'YXZ');
       this.motorYaw = this.heading;
-      for (const w of this.motor.userData.wheels) w.rotation.x += this.speed * dt * 2;
-      m.rotation.set(kick, this.heading, wobble, 'YXZ');
-      m.position.y += 0.35 + Math.max(this.joltY * 1.6, this.joltY);
-      m.position.x -= Math.sin(this.heading) * 0.35;
-      m.position.z -= Math.cos(this.heading) * 0.35;
+      for (const w of this.motor.userData.wheels || []) w.rotation.x += (this.speed * dt) / this.spec.wheelR;
+      // Pengendara ikut miring dengan sumbu di titik sentuh ban.
+      m.rotation.set(kick, this.heading, roll, 'YXZ');
+      const seat = this.spec.seats[0];
+      m.visible = !this.spec.closed; // di dalam kabin tidak terlihat
+      const up = new THREE.Vector3(seat[0], seat[1], seat[2]).applyEuler(m.rotation);
+      m.position.copy(this.motor.position).add(up);
+      m.position.y += Math.max(0, this.joltY * 0.35);
       sit(m);
       if (down) {
-        m.position.x += Math.cos(this.heading) * down * 1.7;
-        m.position.z -= Math.sin(this.heading) * down * 1.7;
-        m.position.y -= down * 0.9;
-        m.rotation.z += down * 0.35;
+        m.position.x += c * down * 0.9;
+        m.position.z -= s * down * 0.9;
+        m.position.y = this.pos.y - 0.45 * down + seat[1] * (1 - down);
       }
     } else {
-      const bob = Math.sin(time * 2.2) * 0.14;
+      // Perahu mengapung mengikuti ombak yang sama dengan permukaan laut.
+      const s = Math.sin(this.heading), c = Math.cos(this.heading);
+      const bow = waveHeight(this.pos.x + s * 2, this.pos.z + c * 2, time), stern = waveHeight(this.pos.x - s * 2, this.pos.z - c * 2, time);
+      const port = waveHeight(this.pos.x + c, this.pos.z - s, time), star = waveHeight(this.pos.x - c, this.pos.z + s, time);
+      const bob = (bow + stern) / 2 - 0.02;
       this.boatMesh.position.set(this.pos.x, bob, this.pos.z);
-      this.boatMesh.rotation.set(-clamp(this.speed / 120, 0, 0.25), this.heading, axis.x * 0.1 * clamp(this.speed / 20, 0, 1), 'YXZ');
-      m.position.set(this.pos.x - Math.sin(this.heading) * 1.2, bob + 0.55, this.pos.z - Math.cos(this.heading) * 1.2);
+      this.boatMesh.rotation.set(-Math.atan((bow - stern) / 4) - clamp(this.speed / 90, -0.05, 0.16), this.heading, Math.atan((port - star) / 2) + clamp(this.yawRate * this.speed * 0.014, -0.2, 0.2), 'YXZ');
+      m.position.set(this.pos.x - s, bob + 0.45, this.pos.z - c);
       sit(m);
     }
   }
@@ -306,18 +528,18 @@ export class CameraRig {
   update(dt, input, player, now) {
     this.yaw -= input.dragX * 0.0055;
     this.pitch = clamp(this.pitch + input.dragY * 0.004, -0.05, 1.25);
-    this.zoom = clamp(this.zoom + input.wheel * 0.0009, 0.55, 2.2);
+    this.zoom = clamp(this.zoom + input.wheel * 0.0009, 0.55, 2.4);
     const turn = (input.down('KeyQ') ? 1 : 0) - (input.down('KeyR') ? 1 : 0);
     this.yaw += turn * 2.2 * dt;
     const idleDrag = now - input.lastDrag > 1.4 && !turn;
-    if (player.mode !== 'foot' && idleDrag && Math.abs(player.speed) > 2) this.yaw = angleDamp(this.yaw, player.heading, 2.6, dt);
-    else if (player.mode === 'foot' && idleDrag && player.speed > 2 && input.axis().y >= 0)
+    if (player.mode !== 'foot' && idleDrag && Math.abs(player.speed) > 1.5) this.yaw = angleDamp(this.yaw, player.heading, 3.2, dt);
+    else if (player.mode === 'foot' && idleDrag && player.speed > 1 && input.axis().y >= 0)
       this.yaw = angleDamp(this.yaw, player.heading, 0.9, dt);
 
-    const dist = (player.mode === 'foot' ? 11 : player.mode === 'motor' ? 13 : 18) * this.zoom;
-    const goal = new THREE.Vector3(player.pos.x, player.pos.y + 2.4, player.pos.z);
+    const dist = (player.mode === 'foot' ? 6.2 : player.mode === 'motor' ? player.spec.camera : 12) * this.zoom;
+    const goal = new THREE.Vector3(player.pos.x, player.pos.y + (player.mode === 'boat' ? 1.8 : 1.45), player.pos.z);
     if (this.snap) this.target.copy(goal);
-    else this.target.lerp(goal, 1 - Math.exp(-14 * dt));
+    else this.target.lerp(goal, 1 - Math.exp(-16 * dt));
     this.snap = false;
 
     const cp = Math.cos(this.pitch);
@@ -326,16 +548,16 @@ export class CameraRig {
       this.target.y + Math.sin(this.pitch) * dist,
       this.target.z - Math.cos(this.yaw) * cp * dist,
     );
-    want.y = Math.max(want.y, this.world.ground(want.x, want.z) + 1.2, 1.1);
+    want.y = Math.max(want.y, this.world.ground(want.x, want.z) + 0.8, 0.8);
     this.camera.position.copy(want);
     this.camera.lookAt(this.target);
     if (this.shake > 0.01) {
-      this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.55;
-      this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.3;
+      this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.28;
+      this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.16;
       this.camera.rotateZ((Math.random() - 0.5) * this.shake * 0.035);
       this.shake *= Math.exp(-7 * dt);
     }
-    const fov = 60 + clamp(Math.abs(player.speed) - 18, 0, 25) * 0.4;
+    const fov = 62 + clamp(Math.abs(player.speed) - 10, 0, 18) * 0.75;
     if (Math.abs(this.camera.fov - fov) > 0.05) {
       this.camera.fov = damp(this.camera.fov, fov, 4, dt);
       this.camera.updateProjectionMatrix();

@@ -25,7 +25,10 @@ export class Voice {
     if (!this.cache.has(key)) {
       const promise = fetch(`./voice/${key}.m4a`)
         .then((r) => { if (!r.ok) throw new Error(`suara ${r.status}`); return r.arrayBuffer(); })
-        .then((data) => new Promise((ok, fail) => this.audio.ctx.decodeAudioData(data, ok, fail)))
+        .then((data) => new Promise((ok, fail) => {
+          // Kalimat tanpa rekaman jatuh ke sini; janji bawaan decodeAudioData ikut ditangkap.
+          this.audio.ctx.decodeAudioData(data, ok, fail)?.catch(() => {});
+        }))
         .catch(() => { this.cache.delete(key); return null; });
       this.cache.set(key, promise);
       // Simpan secukupnya saja supaya hemat memori.

@@ -1,9 +1,17 @@
 // Makhluk dan lalu lintas: bikin dunia terasa hidup.
 import * as THREE from 'three';
-import { person, animatePerson, sit, motorbike, angkot, chicken, elephant, animateElephant, dolphin, truck, bus } from '../world/models.js';
+import { person, sit, motorbike, angkot, chicken, elephant, animateElephant, dolphin, truck, bus } from '../world/models.js';
+import { buildVehicle } from '../world/vehicles.js';
+import { Crowd } from './crowd.js';
 import { PLACES, place } from '../world/geo.js';
 import { rng, angleDamp } from '../core/math.js';
-import { TRAFFIC_QUIPS, TOWNSFOLK_LINES } from '../game/content.js';
+import { collide } from '../core/physics.js';
+import { TRAFFIC_QUIPS } from '../game/content.js';
+
+// Berat kendaraan dalam kilogram, dipakai saat tabrakan.
+const WEIGHT = { motor: 165, mobil: 1250, pickup: 1800, angkot: 1500, truk: 12000, bus: 9000 };
+
+const isCar = (t) => t.kind === 'mobil' || t.kind === 'pickup';
 
 export class Life {
   constructor(world, scene) {
@@ -13,13 +21,13 @@ export class Life {
     this.traffic = [];
     this.chickens = [];
     this.elephants = [];
-    this.folk = [];
+    this.taken = []; // kendaraan jalan raya yang dibawa pemain, muncul lagi nanti
     this.pods = [];
     this.quipCooldown = 0;
     this.spawnTraffic();
     this.spawnChickens();
     this.spawnElephants();
-    this.spawnFolk();
+    this.crowd = new Crowd(world, scene);
     this.spawnDolphins();
   }
 
@@ -32,26 +40,35 @@ export class Life {
       return models.get(key).clone();
     };
     this.world.terrain.roads.forEach((road, ri) => {
-      const n = Math.max(1, Math.round(road.length / 55));
+      const kindRoad = this.world.terrain.roadKind(ri);
+      const half = this.world.terrain.roadHalf(ri);
+      const isDesa = kindRoad === 'desa';
+      const n = Math.max(1, Math.round(road.length / (isDesa ? 82 : 55)));
       for (let i = 0; i < n; i++) {
-        const heavy = (i + ri * 3) % 5 === 2 ? ((i + ri) % 3 === 0 ? 'bus' : 'truk') : null;
-        const isBike = !heavy && (i + ri) % 2 === 0;
+        const heavy = !isDesa && (i + ri * 3) % 5 === 2 ? ((i + ri) % 3 === 0 ? 'bus' : 'truk') : null;
+        const isBike = !heavy && (isDesa ? (i + ri) % 3 !== 0 : (i + ri) % 2 === 0);
         const color = (i + ri) % 5;
         const cargo = (i + ri) % 2 ? 'tebu' : 'singkong';
-        const mesh = heavy === 'bus' ? copy('bus', () => bus()) : heavy ? copy(`truk-${cargo}`, () => truck(cargo, cargo === 'tebu' ? 0x2f6bc4 : 0xe0a81c)) : isBike
+        // Selain angkot, jalan raya juga dilewati mobil pribadi dan pikap; jalan desa hanya motor & pikap/mobil.
+        const car = !heavy && !isBike && (isDesa || (i + ri) % 3 !== 0) ? (isDesa || (i + ri) % 2 ? 'pickup' : 'mobil') : null;
+        const kind = heavy === 'bus' ? 'bus' : heavy ? 'truk' : isBike ? 'motor' : car || 'angkot';
+        const build = () => (heavy === 'bus' ? copy('bus', () => bus()) : heavy ? copy(`truk-${cargo}`, () => truck(cargo, cargo === 'tebu' ? 0x2f6bc4 : 0xe0a81c)) : isBike
           ? copy(`motor${i % 6}`, () => {
             const group = new THREE.Group();
             const rider = person({ shirt: colors[(i + 2) % 5], hat: i % 3 === 0 ? 'kerudung' : 'helm' });
-            rider.position.set(0, 0.35, -0.35);
+            rider.position.set(0, 0.24, -0.24);
             sit(rider);
             group.add(motorbike([0x2563c9, 0x7a2f6b, 0x1f8a5b][i % 3]), rider);
             return group;
           })
-          : copy(`angkot${color}`, () => angkot(colors[color]));
+          : car ? copy(`${car}${color}`, () => buildVehicle(car, undefined, color))
+            : copy(`angkot${color}`, () => angkot(colors[color])));
+        const mesh = build();
         this.scene.add(mesh);
+        const baseSpeed = heavy === 'truk' ? 5.5 + this.rand() : heavy ? 11 : isBike ? 10 + this.rand() * 3 : 8.5 + this.rand() * 2.5;
         this.traffic.push({
-          mesh, road, isBike, heavy, t: ((i + 0.3) / n) * (road.length - 1), dir: i % 2 ? 1 : -1,
-          speed: heavy === 'truk' ? 1.5 + this.rand() * 0.4 : heavy ? 3 : isBike ? 3.4 + this.rand() : 2.6 + this.rand() * 0.8, honk: 0,
+          mesh, build, kind, variant: color, road, half, isBike, heavy, t: ((i + 0.3) / n) * (road.length - 1), dir: i % 2 ? 1 : -1,
+          speed: isDesa ? baseSpeed * 0.68 : baseSpeed, honk: 0, shove: { x: 0, z: 0 }, stun: 0,
         });
       }
     });
@@ -81,23 +98,6 @@ export class Life {
     }
   }
 
-  spawnFolk() {
-    const shirts = [0x2a9d8f, 0xe76f51, 0x457b9d, 0x8d5aa8, 0xe9c46a, 0x4f7f3a];
-    for (const p of PLACES) {
-      for (let i = 0; i < 3; i++) {
-        const hat = [null, 'peci', 'caping', 'kerudung'][Math.floor(this.rand() * 4)];
-        const mesh = person({
-          shirt: shirts[Math.floor(this.rand() * 6)], hat,
-          sarong: this.rand() < 0.35 ? 0x7a2f2f : null, scale: 0.94 + this.rand() * 0.1,
-        });
-        const x = p.x + (this.rand() - 0.5) * 22, z = p.z + (this.rand() - 0.5) * 22;
-        mesh.position.set(x, this.world.ground(x, z), z);
-        this.scene.add(mesh);
-        this.folk.push({ mesh, voice: hat === 'kerudung' ? 'Warga Ibu' : 'Warga', hx: x, hz: z, yaw: this.rand() * 6, timer: this.rand() * 5, speed: 0, line: Math.floor(this.rand() * TOWNSFOLK_LINES.length) });
-      }
-    }
-  }
-
   spawnDolphins() {
     for (let i = 0; i < 4; i++) {
       const mesh = dolphin();
@@ -119,14 +119,49 @@ export class Life {
     if (a.speed) {
       m.position.x += Math.sin(a.yaw) * a.speed * dt;
       m.position.z += Math.cos(a.yaw) * a.speed * dt;
-      this.world.resolve(m.position, 0.4);
+      this.world.resolve(m.position, 0.3);
       m.position.y = this.world.ground(m.position.x, m.position.z);
     }
     m.rotation.y = angleDamp(m.rotation.y, a.yaw, 6, dt);
   }
 
+  get folk() {
+    return this.crowd.agents;
+  }
+
   nearestFolk(pos, range) {
-    return this.folk.find((f) => f.mesh.position.distanceTo(pos) < range);
+    return this.crowd.nearest(pos, range);
+  }
+
+  // Kendaraan jalan raya yang paling dekat dengan titik, untuk dicegat pemain.
+  nearestTraffic(pos, range) {
+    let best = null, bd = range;
+    for (const t of this.traffic) {
+      if (!t.mesh.visible) continue;
+      const d = Math.hypot(t.mesh.position.x - pos.x, t.mesh.position.z - pos.z);
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best;
+  }
+
+  // Kendaraan dibawa pemain: hilang dari lalu lintas dan muncul lagi di ruas yang sama setelah beberapa saat.
+  takeTraffic(t) {
+    this.traffic.splice(this.traffic.indexOf(t), 1);
+    this.scene.remove(t.mesh);
+    this.taken.push({ t, wait: 120 });
+    return { kind: t.kind, variant: t.variant, x: t.mesh.position.x, z: t.mesh.position.z, yaw: t.mesh.rotation.y };
+  }
+
+  respawnTraffic(dt, p) {
+    for (const k of [...this.taken]) {
+      k.wait -= dt;
+      const a = k.t.road[Math.floor(k.t.t)];
+      if (k.wait > 0 || Math.hypot(a.x - p.x, a.z - p.z) < 320) continue;
+      this.taken.splice(this.taken.indexOf(k), 1);
+      k.t.mesh = k.t.build();
+      this.scene.add(k.t.mesh);
+      this.traffic.push(k.t);
+    }
   }
 
   update(dt, player, time, onQuip, onHonk) {
@@ -141,21 +176,43 @@ export class Life {
       const len = Math.hypot(dx, dz) || 1;
       dx /= len;
       dz /= len;
-      const side = t.heavy ? 2.5 : 2.1; // lajur kiri, Indonesia banget
-      const x = a.x + (b.x - a.x) * u + dz * side, z = a.z + (b.z - a.z) * u - dx * side;
-      const reach = t.heavy ? 6.5 : 4;
-      const blocked = Math.hypot(p.x - (x + dx * reach), p.z - (z + dz * reach)) < 3.6 && player.mode !== 'boat';
-      // Badan truk dan bus padat: pemain tidak bisa menembusnya.
-      if (t.heavy && player.mode !== 'boat') {
-        const along = Math.max(-3.6, Math.min(3.6, (p.x - x) * dx + (p.z - z) * dz));
+      const roadHalf = t.half || 3.6;
+      const side = roadHalf * (t.heavy ? 0.5 : t.isBike ? 0.66 : 0.52); // lajur kiri sesuai lebar jalan
+      const x = a.x + (b.x - a.x) * u + dz * side + t.shove.x, z = a.z + (b.z - a.z) * u - dx * side + t.shove.z;
+      const reach = t.heavy ? 6 : 3.4;
+      const blocked = Math.hypot(p.x - (x + dx * reach), p.z - (z + dz * reach)) < 2.4 && player.mode !== 'boat';
+      const advance = blocked || t.stun > 0 ? 0 : t.speed * (t.slow || 1);
+      // Tumbukan berdasarkan massa: badan kendaraan dianggap kapsul sepanjang badannya.
+      if (player.mode !== 'boat' && Math.abs(p.x - x) < 7 && Math.abs(p.z - z) < 7) {
+        const half = t.heavy ? 2.9 : t.isBike ? 0.55 : 1.15, width = t.heavy ? 1.15 : t.isBike ? 0.35 : 0.8;
+        const along = Math.max(-half, Math.min(half, (p.x - x) * dx + (p.z - z) * dz));
         const ox = p.x - x - dx * along, oz = p.z - z - dz * along, gap = Math.hypot(ox, oz);
-        if (gap < 2.2 && gap > 0.01) {
-          p.x += (ox / gap) * (2.2 - gap);
-          p.z += (oz / gap) * (2.2 - gap);
-          player.speed *= Math.exp(-5 * dt);
+        const min = width + (player.mode === 'motor' ? 0.45 : 0.32);
+        if (gap < min && gap > 0.01) {
+          const nx = ox / gap, nz = oz / gap;
+          const mine = player.velocity(), theirs = { x: dx * advance, z: dz * advance };
+          const weight = WEIGHT[t.kind];
+          const hard = collide(mine, theirs, nx, nz, player.mode === 'motor' ? WEIGHT.motor : 65, weight, 0.22, 0.2);
+          p.x += nx * (min - gap);
+          p.z += nz * (min - gap);
+          if (hard > 0) {
+            player.setVelocity(mine);
+            // Yang ringan ikut terdorong dari lajurnya.
+            t.shove.x += (theirs.x - dx * advance) * 0.12;
+            t.shove.z += (theirs.z - dz * advance) * 0.12;
+            if (hard > 2) {
+              t.stun = 1.6;
+              player.bang(hard, 'badan', nx, nz);
+              if (player.mode === 'foot' && hard > 3) onHonk(false);
+            }
+          }
         }
       }
-      if (!blocked) t.t += (t.dir * t.speed * (t.slow || 1) * dt * 4) / len;
+      t.stun -= dt;
+      const settle = Math.exp(-1.2 * dt);
+      t.shove.x *= settle;
+      t.shove.z *= settle;
+      t.t += (t.dir * advance * dt) / len;
       if (t.t >= t.road.length - 1.01) { t.t = t.road.length - 1.01; t.dir = -1; }
       if (t.t <= 0) { t.t = 0; t.dir = 1; }
       t.mesh.visible = Math.abs(x - p.x) < 260 && Math.abs(z - p.z) < 260;
@@ -173,9 +230,10 @@ export class Life {
         t.honk = 4;
         onHonk(t.heavy === 'bus' || (!t.isBike && !t.heavy));
       }
+      if (t.mesh.visible && d < 12 && advance > 1) this.world.props.push({ x, y: t.mesh.position.y + 0.4, z }, t.heavy ? 1.4 : 0.8, { x: dx * advance, z: dz * advance }, WEIGHT[t.kind]);
       if (d < 4.5 && this.quipCooldown <= 0 && player.mode !== 'boat') {
         this.quipCooldown = 14;
-        const list = t.heavy === 'truk' ? TRAFFIC_QUIPS.truk : t.heavy ? TRAFFIC_QUIPS.bus : t.isBike ? TRAFFIC_QUIPS.bike : TRAFFIC_QUIPS.angkot;
+        const list = t.heavy === 'truk' ? TRAFFIC_QUIPS.truk : t.heavy ? TRAFFIC_QUIPS.bus : t.isBike ? TRAFFIC_QUIPS.bike : isCar(t) ? TRAFFIC_QUIPS.mobil : TRAFFIC_QUIPS.angkot;
         onQuip(list[Math.floor(this.rand() * list.length)]);
       }
     }
@@ -183,30 +241,19 @@ export class Life {
     for (const c of this.chickens) {
       c.mesh.visible = near(c.mesh, 180);
       if (!c.mesh.visible) continue;
-      if (c.mesh.position.distanceTo(p) < 3.5 && Math.abs(player.speed) > 3) {
+      if (c.mesh.position.distanceTo(p) < 3.2 && Math.abs(player.speed) > 2.5) {
         c.yaw = Math.atan2(c.mesh.position.x - p.x, c.mesh.position.z - p.z);
-        c.speed = 9;
+        c.speed = 4.5;
         c.timer = 0.9;
       }
-      this.wander(c, dt, 14, 1.4);
+      this.wander(c, dt, 11, 0.7);
     }
     for (const e of this.elephants) {
       if (!near(e.mesh, 380)) continue;
-      this.wander(e, dt, 11, 1.1);
+      this.wander(e, dt, 11, 0.9);
       animateElephant(e.mesh, dt, e.speed);
     }
-    for (const f of this.folk) {
-      f.mesh.visible = near(f.mesh, 240);
-      if (!f.mesh.visible) continue;
-      // Warga yang diajak ngobrol berhenti dan menghadap pemain.
-      if (f.talking) {
-        f.mesh.rotation.y = angleDamp(f.mesh.rotation.y, Math.atan2(p.x - f.mesh.position.x, p.z - f.mesh.position.z), 8, dt);
-        animatePerson(f.mesh, dt, 0);
-        continue;
-      }
-      this.wander(f, dt, 9, 1.8);
-      animatePerson(f.mesh, dt, f.speed);
-    }
+    this.respawnTraffic(dt, p);
   }
 
   // Lumba-lumba melompat berkelompok di titik yang diberikan.

@@ -10,6 +10,11 @@ export class Input {
 
     window.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey) return;
+      const typing = e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName);
+      if (typing) {
+        if (e.code === 'Escape' && !e.repeat) this.pressed.add(e.code);
+        return;
+      }
       if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
       if (!e.repeat) this.pressed.add(e.code);
       this.held.add(e.code);

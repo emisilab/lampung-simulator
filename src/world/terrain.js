@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MAINLAND, ISLANDS, LAKES, MOUNTAINS, PLACES, ROADS, WORLD_HALF } from './geo.js';
+import { MAINLAND, ISLANDS, LAKES, MOUNTAINS, PLACES, VILLAGES, ROADS, ROAD_SPECS, WORLD_HALF } from './geo.js';
 import { fbm, smooth, clamp, lerp } from '../core/math.js';
 
 export const CELL = 8;
@@ -78,20 +78,28 @@ export class Terrain {
     for (let j = 0; j < N; j++)
       for (let i = 0; i < N; i++) g[j * N + i] = rawHeight(i * CELL - WORLD_HALF, j * CELL - WORLD_HALF);
 
-    // Ratakan area kota.
+    // Ratakan area kota utama dan desa cabang.
     this.padHeight = {};
-    for (const p of PLACES) {
+    for (const p of [...PLACES, ...VILLAGES]) {
       const target = clamp(this.height(p.x, p.z), 2.2, 22);
       this.padHeight[p.id] = target;
-      this.stamp(p.x, p.z, p.pad + 30, (d, k) => {
-        g[k] = lerp(target, g[k], smooth(p.pad * 0.75, p.pad + 30, d));
+      const outer = p.pad + (p.zone ? 18 : 30);
+      this.stamp(p.x, p.z, outer, (d, k) => {
+        g[k] = lerp(target, g[k], smooth(p.pad * 0.75, outer, d));
       });
     }
 
-    // Ratakan koridor jalan: tinggi dihaluskan sepanjang jalur.
+    // Ratakan koridor jalan: tinggi dihaluskan sepanjang jalur sesuai kelas jalan.
+    this.roadSpecs = ROAD_SPECS;
     this.roads = sampleRoads();
     this.roadHash = new Map();
-    this.roads.forEach((pts, ri) => {
+    // Jalan lintas diratakan lebih lebar daripada jalan desa kecil.
+    const order = this.roads.map((_, ri) => ri).sort((a, b) => this.roadHalf(a) - this.roadHalf(b));
+    for (const ri of order) {
+      const pts = this.roads[ri];
+      const half = this.roadHalf(ri);
+      const flatR = half > 4.5 ? 15 : half > 3 ? 12 : 7;
+      const outerR = half > 4.5 ? 36 : half > 3 ? 32 : 20;
       let hs = pts.map((p) => Math.max(1.8, this.height(p.x, p.z)));
       for (let pass = 0; pass < 24; pass++)
         hs = hs.map((h, i) => (hs[Math.max(0, i - 1)] + h * 2 + hs[Math.min(hs.length - 1, i + 1)]) / 4);
@@ -101,13 +109,21 @@ export class Terrain {
         const key = hashKey(p.x, p.z);
         if (!this.roadHash.has(key)) this.roadHash.set(key, []);
         this.roadHash.get(key).push({ x: p.x, z: p.z, ri, i });
-        this.stamp(p.x, p.z, 34, (d, k) => {
+        this.stamp(p.x, p.z, outerR, (d, k) => {
           const cur = best.get(k);
           if (!cur || d < cur.d) best.set(k, { d, h: p.y });
         });
       });
-      for (const [k, { d, h }] of best) g[k] = lerp(h, g[k], smooth(13, 34, d));
-    });
+      for (const [k, { d, h }] of best) g[k] = lerp(h, g[k], smooth(flatR, outerR, d));
+    }
+  }
+
+  roadHalf(ri) {
+    return this.roadSpecs[ri]?.half ?? 3.6;
+  }
+
+  roadKind(ri) {
+    return this.roadSpecs[ri]?.kind ?? 'provinsi';
   }
 
   // Titik jalan terdekat dalam radius (maks ±ROAD_CELL).
@@ -120,7 +136,9 @@ export class Terrain {
           const d = Math.hypot(s.x - x, s.z - z);
           if (d < bd) { bd = d; best = s; }
         }
-    return best && { ...best, d: bd };
+    if (!best) return null;
+    const half = this.roadHalf(best.ri);
+    return { ...best, d: bd, half, edge: bd - half };
   }
 
   stamp(x, z, r, fn) {
@@ -149,8 +167,19 @@ export class Terrain {
     return Math.hypot(this.height(x + 3, z) - this.height(x - 3, z), this.height(x, z + 3) - this.height(x, z - 3)) / 6;
   }
 
-  onRoad(x, z, margin = 6.5) {
-    return !!this.nearRoad(x, z, margin);
+  // Mengecek apakah titik masuk badan/clearance salah satu jalan di sekitar.
+  // margin diukur relatif terhadap standar lama 3,6 m sehingga otomatis menyesuaikan lintas (5,4 m) & desa (2,3 m).
+  onRoad(x, z, margin = 4.8) {
+    const i = Math.floor(x / ROAD_CELL), j = Math.floor(z / ROAD_CELL);
+    const extra = margin - 3.6;
+    for (let a = i - 1; a <= i + 1; a++)
+      for (let b = j - 1; b <= j + 1; b++)
+        for (const s of this.roadHash.get(a * 100000 + b) || []) {
+          const half = this.roadHalf(s.ri);
+          const limit = extra >= 0 ? half + extra : half * (margin / 3.6);
+          if (Math.hypot(s.x - x, s.z - z) < limit) return true;
+        }
+    return false;
   }
 
   colorAt(x, z, h, steep, out) {
@@ -213,6 +242,9 @@ export class Terrain {
   }
 
   surfaceY(x, z, base, ri) {
-    return Math.max(this.height(x, z), base - 0.1) + 0.22 + ri * 0.004;
+    // Jalan lintas sedikit lebih tinggi daripada jalan desa di persimpangan supaya sambungannya bersih.
+    const kind = this.roadKind(ri);
+    const tier = kind === 'lintas' ? 0.04 : kind === 'provinsi' ? 0.022 : 0;
+    return Math.max(this.height(x, z), base - 0.1) + 0.22 + tier + (ri % 7) * 0.0025;
   }
 }

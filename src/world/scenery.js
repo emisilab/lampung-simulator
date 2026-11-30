@@ -1,6 +1,7 @@
 // Pemuatan bertahap: hanya petak di sekitar pemain yang dibuat, yang jauh dibuang.
 import * as THREE from 'three';
-import { BUILDINGS, PLANTS } from './prefabs.js';
+import { BUILDINGS, PLANTS, DETAILS } from './prefabs.js';
+import { planDetails, DETAIL_SOLIDS } from './detaildefs.js';
 import { CELL, CHUNK, N } from './terrain.js';
 import { WORLD_HALF, PLACES, ISLANDS } from './geo.js';
 import { groundTexture } from './textures.js';
@@ -11,12 +12,14 @@ const GROUND = CHUNK * CELL; // potongan tanah
 
 // [jarak tanam, jarak minimum dari jalan, acak posisi]
 const FIELDS = {
-  sawit: [11.5, 13, 0.6], karet: [7.5, 11, 0.4], singkong: [5.2, 10, 0.7], tebu: [5.2, 10, 0.7], jagung: [5, 10, 0.5],
-  sawah: [12.4, 15, 0], nanas: [5, 10, 0.4], kopi: [6, 11, 0.9], damar: [10, 12, 3], hutan: [9.5, 12, 6],
+  sawit: [10, 9, 0.6], karet: [6.5, 7.5, 0.4], singkong: [4.6, 6.8, 0.7], tebu: [4.4, 6.8, 0.7], jagung: [4.4, 6.8, 0.5],
+  sawah: [11.6, 11, 0], nanas: [3.9, 6.8, 0.35], kopi: [5.2, 7.2, 0.9], damar: [9, 8.5, 3], hutan: [8.6, 8, 5],
 };
 const CROP_PLANT = { sawah: 'padi', hutan: null };
-const SMALL = new Set(['singkong', 'tebu', 'jagung', 'nanas', 'padi', 'kopi', 'semak', 'rumput', 'batu']);
-const TRUNK = { rimba: 1, raksasa: 1.9, sawit: 1, karet: 0.4, kelapa: 0.5, damar: 0.7, mangga: 0.6 };
+const SMALL = new Set(['singkong', 'tebu', 'jagung', 'nanas', 'padi', 'kopi', 'semak', 'rumput', 'batu', ...Object.keys(DETAILS)]);
+// Batang yang padat: jari-jari dalam meter. SOFT = bisa diterobos, angkanya seberapa menahan.
+const TRUNK = { rimba: 0.75, raksasa: 1.5, sawit: 0.55, karet: 0.26, kelapa: 0.3, damar: 0.5, mangga: 0.4, batu: 0.65 };
+const SOFT = { bambu: [0.9, 3], pisang: [0.55, 1.6], semak: [0.55, 1.2], kopi: [0.55, 1.4] };
 
 const hash = (x, z) => {
   let h = (Math.round(x * 7) * 374761393 + Math.round(z * 7) * 668265263) | 0;
@@ -55,13 +58,19 @@ export class Scenery {
       if (it.type !== 'tiang' && it.type !== 'lampu') bucket(this.solidSpots, it.x, it.z, it);
     }
     for (const w of settlement.wires) bucket(this.wires, w.a.x, w.a.z, w);
+    this.furniture = new Map();
+    this.details = planDetails(this.terrain, zones, settlement.items);
+    for (const d of this.details) {
+      bucket(this.furniture, d.x, d.z, d);
+      if (DETAIL_SOLIDS[d.type]) bucket(this.solidSpots, d.x, d.z, { x: d.x, z: d.z, r: -0.8 }); // tanaman memberi ruang
+    }
 
     this.tiles = new Map();
     this.grounds = new Map();
   }
 
   prefab(type) {
-    return (this.prefabs[type] ||= (BUILDINGS[type] || PLANTS[type])());
+    return (this.prefabs[type] ||= (BUILDINGS[type] || PLANTS[type] || DETAILS[type])());
   }
 
   zoneAt(x, z) {
@@ -84,20 +93,28 @@ export class Scenery {
     const key = `${ti},${tj}`;
     const x0 = ti * TILE, z0 = tj * TILE;
     const lists = new Map(), solids = [];
-    const add = (type, x, y, z, rot, s = 1) => {
+    const add = (type, x, y, z, rot, s = 1, len = 1, pitch = 0) => {
       if (!lists.has(type)) lists.set(type, []);
-      lists.get(type).push({ x, y, z, rot, s });
+      lists.get(type).push({ x, y, z, rot, s, len, pitch });
     };
 
     for (const it of this.built.get(key) || []) {
       add(it.type, it.x, it.y, it.z, it.rot);
       const c = Math.cos(it.rot), s = Math.sin(it.rot);
-      for (const [dx, dz, r] of this.prefab(it.type).solids) solids.push({ x: it.x + dx * c + dz * s, z: it.z - dx * s + dz * c, r });
+      const m = it.type === 'tiang' || it.type === 'lampu' ? 'besi' : it.type.startsWith('panggung') || it.type === 'saung' ? 'kayu' : 'tembok';
+      for (const [dx, dz, r] of this.prefab(it.type).solids) solids.push({ x: it.x + dx * c + dz * s, z: it.z - dx * s + dz * c, r, m });
+    }
+
+    for (const d of this.furniture.get(key) || []) {
+      add(d.type, d.x, d.y, d.z, d.rot, 1, d.len, d.pitch);
+      const solid = DETAIL_SOLIDS[d.type];
+      if (solid) solids.push({ x: d.x, z: d.z, ...solid });
     }
 
     const grow = (type, x, z, h, s, rot) => {
       add(type, x, h - 0.15, z, rot, s);
-      if (TRUNK[type]) solids.push({ x, z, r: TRUNK[type] * s * 0.8 });
+      if (TRUNK[type]) solids.push({ x, z, r: TRUNK[type] * s, m: type === 'batu' ? 'batu' : 'kayu' });
+      else if (SOFT[type]) solids.push({ x, z, r: SOFT[type][0] * s, soft: SOFT[type][1] });
     };
     const volcano = ISLANDS[0];
     const scatter = (step, jitter, accept) => {
@@ -139,7 +156,7 @@ export class Scenery {
       if (FIELDS[zone]) return;
       const village = zone !== null || inTown(x, z);
       if (village && r2 < 0.34) return;
-      const h = this.free(x, z, village ? 11 : 10);
+      const h = this.free(x, z, village ? 8 : 7.2);
       if (h === null) return;
       let type;
       if (Math.hypot(x - volcano.x, z - volcano.z) < volcano.r + 8) { if (r1 > 0.25) return; type = 'batu'; }
@@ -153,9 +170,9 @@ export class Scenery {
     // Rumput tinggi di bahu jalan.
     scatter(5.5, 2.4, (x, z, r1) => {
       if (r1 > 0.42) return;
-      const near = this.terrain.nearRoad(x, z, 13);
-      if (!near || near.d < 7.4) return;
-      const h = this.free(x, z, 7.4);
+      const near = this.terrain.nearRoad(x, z, 12);
+      if (!near || near.edge < 1.5 || near.edge > 6.0) return;
+      const h = this.free(x, z, 5.1);
       if (h !== null) add('rumput', x, h, z, r1 * 20, 0.7 + r1);
     });
 
@@ -170,8 +187,8 @@ export class Scenery {
         const mesh = new THREE.InstancedMesh(geo, material, list.length);
         list.forEach((it, i) => {
           dummy.position.set(it.x, it.y, it.z);
-          dummy.rotation.set(0, it.rot, 0);
-          dummy.scale.setScalar(it.s);
+          dummy.rotation.set(it.pitch, it.rot, 0, 'YXZ');
+          dummy.scale.set(it.s, it.s, it.s * it.len);
           dummy.updateMatrix();
           mesh.setMatrixAt(i, dummy.matrix);
         });

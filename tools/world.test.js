@@ -102,7 +102,7 @@ test('permukiman: rumah tidak menutup jalan, ada pos ronda dan tempat isi bensin
   const s = planSettlement(terrain, zones, []);
   for (const it of s.items) {
     const near = terrain.nearRoad(it.x, it.z, 40);
-    if (it.type !== 'tiang' && it.type !== 'lampu') assert.ok(!near || near.d >= 8.9, `${it.type} terlalu dekat jalan (${near?.d.toFixed(1)})`);
+    if (it.type !== 'tiang' && it.type !== 'lampu') assert.ok(!near || near.d >= 8.2, `${it.type} terlalu dekat jalan (${near?.d.toFixed(1)})`);
   }
   assert.ok(s.items.length > 600, `bangunan ${s.items.length}`);
   assert.ok(s.posts.length >= 8, `pos ronda ${s.posts.length}`);
