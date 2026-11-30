@@ -28,7 +28,7 @@ export function bicycle(color = 0x2563c9) {
   const g = new THREE.Group();
   const ring = (z) => {
     const w = new THREE.Group();
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.028, 5, 14), mat(0x1b1b1f));
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.312, 0.028, 5, 14), mat(0x1b1b1f));
     rim.rotation.y = Math.PI / 2;
     rim.castShadow = true;
     w.add(rim, box(0.03, 0.62, 0.03, 0xb8bcc2), box(0.03, 0.03, 0.62, 0xb8bcc2));

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MAINLAND, ISLANDS, LAKES, MOUNTAINS, PLACES, VILLAGES, GATES, ROADS, ROAD_SPECS, WORLD_HALF } from './geo.js';
-import { fbm, smooth, clamp, lerp } from '../core/math.js';
+import { fbm, smooth, clamp, lerp, rng } from '../core/math.js';
 
 export const CELL = 8;
 export const CHUNK = 32; // sel per potongan mesh
@@ -8,7 +8,28 @@ const DIRT = 3;
 export const N = Math.floor((WORLD_HALF * 2) / CELL) + 1;
 export const SEA = 0;
 const ROAD_CELL = 40;
+const SEG_CELL = 16;
 const hashKey = (x, z) => Math.floor(x / ROAD_CELL) * 100000 + Math.floor(z / ROAD_CELL);
+const segKey = (x, z) => Math.floor(x / SEG_CELL) * 100000 + Math.floor(z / SEG_CELL);
+
+// Tinggi bidang segitiga (a, b, c) di titik (x, z), atau -Infinity bila di luar.
+function triY(x, z, a, b, c) {
+  const v0x = b[0] - a[0], v0z = b[2] - a[2];
+  const v1x = c[0] - a[0], v1z = c[2] - a[2];
+  const den = v0x * v1z - v1x * v0z;
+  if (Math.abs(den) < 1e-8) return -Infinity;
+  const dx = x - a[0], dz = z - a[2];
+  const u = (dx * v1z - v1x * dz) / den;
+  if (u < -1e-5 || u > 1 + 1e-5) return -Infinity;
+  const v = (v0x * dz - dx * v0z) / den;
+  if (v < -1e-5 || u + v > 1 + 1e-5) return -Infinity;
+  return a[1] + (b[1] - a[1]) * u + (c[1] - a[1]) * v;
+}
+
+// Triangulasi quad sama persis dengan roadmesh.js (a, b, c dan b, d, c).
+function quadY(x, z, a, b, c, d) {
+  return Math.max(triY(x, z, a, b, c), triY(x, z, b, d, c));
+}
 
 function segDist(px, pz, a, b) {
   const dx = b.x - a.x, dz = b.z - a.z;
@@ -116,6 +137,106 @@ export class Terrain {
       });
       for (const [k, { d, h }] of best) g[k] = lerp(h, g[k], smooth(flatR, outerR, d));
     }
+    this.buildRoadSurface();
+  }
+
+  // Hitung penampang pita & bahu jalan sekali di awal agar mesh jalan dan tinggi pijakan roda selalu sama persis.
+  buildRoadSurface() {
+    const rand = rng(4);
+    this.roadSections = [];
+    this.roadSegHash = new Map();
+    this.roads.forEach((road, ri) => {
+      const half = this.roadHalf(ri);
+      const kind = this.roadKind(ri);
+      const isLintas = kind === 'lintas';
+      const isDesa = kind === 'desa';
+      const shoulder = isLintas ? 1.55 : isDesa ? 0.85 : 1.15;
+      const ragScale = isDesa ? 0.55 : 0.85;
+      const sections = new Array(road.length);
+
+      for (let i = 0; i < road.length; i++) {
+        const ragL = rand() * 1.2, ragR = rand() * 1.2;
+        const p = road[i], q = road[Math.min(road.length - 1, i + 1)], o = road[Math.max(0, i - 1)];
+        const dx = q.x - o.x, dz = q.z - o.z, len = Math.hypot(dx, dz) || 1;
+        const nx = -dz / len, nz = dx / len;
+        const at = (off) => {
+          const x = p.x + nx * off, z = p.z + nz * off;
+          return [x, this.surfaceY(x, z, p.y, ri), z];
+        };
+        const left = at(-half), mid = at(0), right = at(half);
+        // Pastikan di punggung bukit curam tanah di tengah lajur tidak menyembul menembus aspal.
+        for (const [a, b] of [[left, mid], [mid, right]]) {
+          const mx = (a[0] + b[0]) * 0.5, mz = (a[2] + b[2]) * 0.5;
+          const need = this.height(mx, mz) + 0.08 - (a[1] + b[1]) * 0.5;
+          if (need > 0) { a[1] += need; b[1] += need; }
+        }
+        const outL = half + shoulder + ragL * ragScale;
+        const outR = half + shoulder + ragR * ragScale;
+        const lx = p.x - nx * outL, lz = p.z - nz * outL;
+        const rx = p.x + nx * outR, rz = p.z + nz * outR;
+        sections[i] = {
+          half,
+          lOut: [lx, this.height(lx, lz) - 0.02, lz],
+          lIn: [left[0], left[1] - 0.015, left[2]],
+          left,
+          mid,
+          right,
+          rIn: [right[0], right[1] - 0.015, right[2]],
+          rOut: [rx, this.height(rx, rz) - 0.02, rz],
+        };
+      }
+      this.roadSections[ri] = sections;
+
+      for (let i = 0; i < road.length - 1; i++) {
+        const a = sections[i], b = sections[i + 1];
+        const minX = Math.min(a.lOut[0], a.rOut[0], b.lOut[0], b.rOut[0], a.left[0], a.right[0], b.left[0], b.right[0]) - 1e-4;
+        const maxX = Math.max(a.lOut[0], a.rOut[0], b.lOut[0], b.rOut[0], a.left[0], a.right[0], b.left[0], b.right[0]) + 1e-4;
+        const minZ = Math.min(a.lOut[2], a.rOut[2], b.lOut[2], b.rOut[2], a.left[2], a.right[2], b.left[2], b.right[2]) - 1e-4;
+        const maxZ = Math.max(a.lOut[2], a.rOut[2], b.lOut[2], b.rOut[2], a.left[2], a.right[2], b.left[2], b.right[2]) + 1e-4;
+        const seg = { ri, i, minX, maxX, minZ, maxZ, a, b };
+        const cx0 = Math.floor(minX / SEG_CELL), cx1 = Math.floor(maxX / SEG_CELL);
+        const cz0 = Math.floor(minZ / SEG_CELL), cz1 = Math.floor(maxZ / SEG_CELL);
+        for (let cx = cx0; cx <= cx1; cx++)
+          for (let cz = cz0; cz <= cz1; cz++) {
+            const key = cx * 100000 + cz;
+            if (!this.roadSegHash.has(key)) this.roadSegHash.set(key, []);
+            this.roadSegHash.get(key).push(seg);
+          }
+      }
+    });
+  }
+
+  // Tinggi permukaan jalan tepat di (x, z) mengikuti segitiga mesh jalan, atau -Infinity di luar jalan.
+  roadHeight(x, z, onlyRi = -1, includeShoulder = true) {
+    const list = this.roadSegHash.get(segKey(x, z));
+    if (!list) return -Infinity;
+    let best = -Infinity;
+    for (let k = 0; k < list.length; k++) {
+      const seg = list[k];
+      if (onlyRi >= 0 && seg.ri !== onlyRi) continue;
+      if (x < seg.minX || x > seg.maxX || z < seg.minZ || z > seg.maxZ) continue;
+      const { a, b } = seg;
+      let y = Math.max(
+        quadY(x, z, a.left, a.mid, b.left, b.mid),
+        quadY(x, z, a.mid, a.right, b.mid, b.right),
+      );
+      if (includeShoulder) {
+        y = Math.max(
+          y,
+          quadY(x, z, a.lOut, a.lIn, b.lOut, b.lIn),
+          quadY(x, z, a.rIn, a.rOut, b.rIn, b.rOut),
+        );
+      }
+      if (y > best) best = y;
+    }
+    return best;
+  }
+
+  // Tinggi pijakan: permukaan jalan bila berada di badan/bahu jalan, atau tanah dasar.
+  groundHeight(x, z) {
+    const h = this.height(x, z);
+    const r = this.roadHeight(x, z);
+    return r > h ? r : h;
   }
 
   roadHalf(ri) {

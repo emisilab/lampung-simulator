@@ -60,8 +60,11 @@ export class Fleet {
   }
 
   park(v, x, z, yaw) {
+    const s = Math.sin(yaw), c = Math.cos(yaw);
+    const reach = Math.max(1.2, v.spec.halfL * 0.6);
+    const grade = (this.world.ground(x + s * reach, z + c * reach) - this.world.ground(x - s * reach, z - c * reach)) / (reach * 2);
     v.mesh.position.set(x, this.world.ground(x, z), z);
-    v.mesh.rotation.set(0, yaw, 0);
+    v.mesh.rotation.set(-Math.atan(grade), yaw, 0, 'YXZ');
     v.mesh.visible = true;
     v.parked = true;
     v.tipped = v.shoveV = null;

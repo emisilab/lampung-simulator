@@ -146,8 +146,10 @@ export class Player {
   }
 
   parkMotor(x, z, yaw) {
+    const s = Math.sin(yaw), c = Math.cos(yaw);
+    const grade = (this.world.ground(x + s * 1.2, z + c * 1.2) - this.world.ground(x - s * 1.2, z - c * 1.2)) / 2.4;
     this.motor.position.set(x, this.world.ground(x, z), z);
-    this.motor.rotation.set(0, yaw, 0);
+    this.motor.rotation.set(-Math.atan(grade), yaw, 0, 'YXZ');
     this.motorYaw = yaw;
   }
 
