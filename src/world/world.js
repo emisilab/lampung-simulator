@@ -344,10 +344,10 @@ export class World {
     }
   }
 
-  // Tinggi permukaan yang bisa diinjak (termasuk papan dermaga).
+  // Tinggi permukaan yang bisa diinjak (tanah, badan/bahu jalan, lantai rumah panggung, dan papan dermaga).
   // py (opsional) = tinggi kaki saat ini: yang sudah di atas boleh berdiri di lantai atau tangga rumah panggung.
   ground(x, z, py) {
-    const h = this.y(x, z);
+    const h = this.terrain.groundHeight(x, z);
     if (py !== undefined) {
       const it = this.stiltAt(x, z);
       if (it) {
