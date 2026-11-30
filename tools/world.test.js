@@ -12,6 +12,9 @@ import { planZones, ZONE_NAMES, REMOTE } from '../src/world/zones.js';
 import { planSettlement } from '../src/world/settlement.js';
 import { burn, isNight, isLonely, robbery, TANK_RANGE, ROBBED_MAX } from '../src/game/street-rules.js';
 import { MAP_VERSION } from '../src/game/state.js';
+import * as THREE from 'three';
+import { buildVehicle } from '../src/world/vehicles.js';
+import { VEHICLE_KINDS } from '../src/core/vehicles.js';
 
 const terrain = new Terrain();
 
@@ -134,4 +137,43 @@ test('simpanan dari peta lama: posisi dan koin direset, kemajuan tetap', () => {
   assert.equal(state.fuel, 100);
   assert.equal(state.settings.begal, true);
   assert.equal(state.settings.music, false);
+});
+
+test('permukaan jalan: tinggi pijakan tepat di atas pita jalan dan menyatu mulus ke bahu', () => {
+  for (let ri = 0; ri < terrain.roads.length; ri++) {
+    const secs = terrain.roadSections[ri];
+    for (let i = 0; i < secs.length - 1; i += 4) {
+      const a = secs[i], b = secs[i + 1];
+      for (const [p0, p1, p2, p3] of [[a.left, a.mid, b.left, b.mid], [a.mid, a.right, b.mid, b.right]]) {
+        // Titik tengah segitiga pita jalan: tinggi pijakan tidak boleh lebih rendah dari permukaan aspal.
+        const x = (p0[0] + p1[0] + p2[0]) / 3;
+        const y = (p0[1] + p1[1] + p2[1]) / 3;
+        const z = (p0[2] + p1[2] + p2[2]) / 3;
+        const g = terrain.groundHeight(x, z);
+        assert.ok(g >= y - 1e-4, `pijakan tenggelam ${(y - g).toFixed(4)} m di ruas ${ri} segmen ${i}`);
+        // Titik tengah segitiga kedua pada quad yang sama.
+        const x2 = (p1[0] + p3[0] + p2[0]) / 3;
+        const y2 = (p1[1] + p3[1] + p2[1]) / 3;
+        const z2 = (p1[2] + p3[2] + p2[2]) / 3;
+        const g2 = terrain.groundHeight(x2, z2);
+        assert.ok(g2 >= y2 - 1e-4, `pijakan tenggelam ${(y2 - g2).toFixed(4)} m di ruas ${ri} segmen ${i}`);
+      }
+      // Bahu jalan di tepi luar harus menyatu dengan tanah dasar tanpa tebing mendadak (kecuali tertutup persimpangan jalan lain).
+      const hOut = terrain.height(a.rOut[0], a.rOut[2]);
+      const ownOut = Math.max(hOut, terrain.roadHeight(a.rOut[0], a.rOut[2], ri));
+      assert.ok(Math.abs(ownOut - hOut) < 0.05, `bahu menggantung ${(ownOut - hOut).toFixed(4)} m di ruas ${ri} segmen ${i}`);
+    }
+  }
+  // Persimpangan Bandar Lampung: pijakan selalu lebih tinggi dari tanah dasar.
+  const b = place('balam');
+  assert.ok(terrain.groundHeight(b.x, b.z) >= terrain.height(b.x, b.z) + 0.22);
+});
+
+test('semua kendaraan punya dasar roda tepat di permukaan (tidak tenggelam)', () => {
+  for (const kind of VEHICLE_KINDS) {
+    const mesh = buildVehicle(kind);
+    mesh.updateMatrixWorld(true);
+    const minY = new THREE.Box3().setFromObject(mesh).min.y;
+    assert.ok(minY >= -0.002 && minY <= 0.035, `${kind}: minY=${minY.toFixed(4)}`);
+  }
 });

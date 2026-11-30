@@ -32,7 +32,10 @@ export class Potholes {
     this.hash = new Map();
     this.levelHash = new Map();
 
-    const surface = (x, z, base, ri) => Math.max(world.y(x, z), base - 0.1) + 0.22 + ri * 0.004;
+    const surface = (x, z, base, ri) => {
+      const r = world.terrain.roadHeight(x, z, ri, false);
+      return r > -Infinity ? r : world.terrain.surfaceY(x, z, base, ri);
+    };
     const key = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
     for (const h of this.holes) {
       h.y = surface(h.x, h.z, h.base, h.ri);
@@ -50,7 +53,7 @@ export class Potholes {
     // Decal menempel mengikuti kemiringan jalan.
     const lay = (item, lift, sx, sz, yaw) => {
       const s = (dx, dz) => surface(item.x + dx, item.z + dz, item.base, item.ri);
-      normal.set(s(-1, 0) - s(1, 0), 2, s(0, -1) - s(0, 1)).normalize();
+      normal.set(s(-0.4, 0) - s(0.4, 0), 0.8, s(0, -0.4) - s(0, 0.4)).normalize();
       tilt.setFromUnitVectors(up, normal);
       turn.setFromAxisAngle(up, yaw);
       dummy.quaternion.copy(tilt).multiply(turn);
@@ -80,7 +83,7 @@ export class Potholes {
 
     const patchGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     for (const dark of [true, false])
-      decals(patchGeo, plan.patches.filter((p) => p.shade < 0.55 === dark), dark ? 0x26272c : 0x6d6a63, (p) => lay(p, 0.035, p.w, p.d, p.yaw));
+      decals(patchGeo, plan.patches.filter((p) => p.shade < 0.55 === dark), dark ? 0x26272c : 0x6d6a63, (p) => lay(p, 0.01, p.w, p.d, p.yaw));
 
     // Genangan yang muncul saat hujan di lubang yang tadinya kering.
     this.puddle = new THREE.MeshPhongMaterial({ color: 0x8a6c44, specular: 0xfff0cc, shininess: 110, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
@@ -89,12 +92,12 @@ export class Potholes {
       const mine = this.holes.filter((_, i) => i % 3 === v);
       const paved = mine.filter((h) => this.levels[h.ri][h.i] !== DIRT);
       const mud = mine.filter((h) => this.levels[h.ri][h.i] === DIRT);
-      decals(shape, paved, 0x97866c, (h) => lay(h, 0.085, h.r * 1.42, h.r * 1.3, h.spin)); // pinggiran aspal pecah
-      decals(shape, mud, 0x7a4326, (h) => lay(h, 0.05, h.r * 1.7, h.r * 1.5, h.spin)); // lumpur di sekeliling
-      decals(shape, mine, 0x5a4330, (h) => lay(h, 0.105, h.r, h.r * 0.92, h.spin + 0.5));
-      decals(shape, mine.filter((h) => !h.wet), 0x281b11, (h) => lay(h, 0.125, h.r * 0.62, h.r * 0.55, h.spin + 1.4));
-      decals(shape, mine.filter((h) => !h.wet), 0, (h) => lay(h, 0.14, h.r * 0.9, h.r * 0.8, h.spin + 2.1), {}, null);
-      decals(shape, mine.filter((h) => h.wet), 0x9a7c4e, (h) => lay(h, 0.13, h.r * 0.82, h.r * 0.74, h.spin + 2.1), { specular: 0xfff0cc, shininess: 90 }, THREE.MeshPhongMaterial);
+      decals(shape, paved, 0x97866c, (h) => lay(h, 0.015, h.r * 1.42, h.r * 1.3, h.spin)); // pinggiran aspal pecah
+      decals(shape, mud, 0x7a4326, (h) => lay(h, 0.014, h.r * 1.7, h.r * 1.5, h.spin)); // lumpur di sekeliling
+      decals(shape, mine, 0x5a4330, (h) => lay(h, 0.02, h.r, h.r * 0.92, h.spin + 0.5));
+      decals(shape, mine.filter((h) => !h.wet), 0x281b11, (h) => lay(h, 0.024, h.r * 0.62, h.r * 0.55, h.spin + 1.4));
+      decals(shape, mine.filter((h) => !h.wet), 0, (h) => lay(h, 0.028, h.r * 0.9, h.r * 0.8, h.spin + 2.1), {}, null);
+      decals(shape, mine.filter((h) => h.wet), 0x9a7c4e, (h) => lay(h, 0.026, h.r * 0.82, h.r * 0.74, h.spin + 2.1), { specular: 0xfff0cc, shininess: 90 }, THREE.MeshPhongMaterial);
     });
 
     const rand = rng(99);
@@ -106,7 +109,7 @@ export class Potholes {
           gravel.push({ ...h, x: h.x + Math.cos(a) * d, z: h.z + Math.sin(a) * d, s: 0.035 + rand() * 0.07 });
         }
     decals(new THREE.DodecahedronGeometry(1), gravel, 0x8d8375, (g) => {
-      lay(g, 0.09, 1, 1, g.spin);
+      lay(g, 0.015 + g.s * 0.45, 1, 1, g.spin);
       dummy.scale.setScalar(g.s);
       dummy.updateMatrix();
       return dummy.matrix;

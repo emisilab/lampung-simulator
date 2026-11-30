@@ -252,9 +252,9 @@ export class World {
     }
   }
 
-  // Tinggi permukaan yang bisa diinjak (termasuk papan dermaga).
+  // Tinggi permukaan yang bisa diinjak (tanah, badan/bahu jalan, dan papan dermaga).
   ground(x, z) {
-    const h = this.y(x, z);
+    const h = this.terrain.groundHeight(x, z);
     for (const d of this.docks) {
       const rx = x - d.x, rz = z - d.z;
       const along = rx * d.dx + rz * d.dz, side = Math.abs(rx * d.dz - rz * d.dx);

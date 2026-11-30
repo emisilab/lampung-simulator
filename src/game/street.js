@@ -90,7 +90,7 @@ export class Street {
     });
     this.posko = spots.slice(0, 5).map(({ ri, i }) => {
       const at = this.beside(ri, i, 5.4);
-      const y = this.world.y(at.x, at.z);
+      const y = this.world.ground(at.x, at.z);
       const desk = bake(group(box(1.8, 0.1, 0.8, 0x8a5a34, 0, 1.05, 0), cyl(0.07, 0.07, 1, 0x5c3d24, -0.8, 0.5, 0),
         cyl(0.07, 0.07, 1, 0x5c3d24, 0.8, 0.5, 0), box(0.55, 0.45, 0.4, 0xc49a5c, 0, 1.33, 0),
         cyl(0.3, 0.24, 0.5, 0x2f5f9a, 1.5, 0.25, 0.4), box(1.1, 0.35, 0.8, 0x8d8375, -1.7, 0.17, 0.2)));
@@ -103,7 +103,7 @@ export class Street {
       const folk = [0, 1].map((k) => {
         const m = person({ shirt: k ? 0xe76f51 : 0x2a9d8f, hat: k ? 'kerudung' : 'caping' });
         const f = this.beside(ri, i + (k ? 1 : -1), 4.8);
-        m.position.set(f.x, this.world.y(f.x, f.z), f.z);
+        m.position.set(f.x, this.world.ground(f.x, f.z), f.z);
         m.rotation.y = f.yaw + Math.PI / 2;
         return this.add(m);
       });

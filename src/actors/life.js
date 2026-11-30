@@ -227,9 +227,10 @@ export class Life {
       if (hole) t.jolt = hole.depth;
       t.jolt = (t.jolt || 0) * Math.exp(-3.5 * dt);
       t.slow = this.world.potholes.roughness(x, z) >= 2 ? 0.55 : 1;
-      t.mesh.position.set(x, this.world.ground(x, z) + 0.2 + Math.abs(Math.sin(time * 18)) * t.jolt * 0.35, z);
-      t.mesh.rotation.z = Math.sin(time * 13) * t.jolt * 0.12;
-      t.mesh.rotation.y = Math.atan2(dx, dz);
+      const gy = this.world.ground(x, z);
+      const grade = (this.world.ground(x + dx * 1.4, z + dz * 1.4) - this.world.ground(x - dx * 1.4, z - dz * 1.4)) / 2.8;
+      t.mesh.position.set(x, gy + Math.abs(Math.sin(time * 18)) * t.jolt * 0.35, z);
+      t.mesh.rotation.set(-Math.atan(grade), Math.atan2(dx, dz), Math.sin(time * 13) * t.jolt * 0.12, 'YXZ');
       t.honk -= dt;
       const d = Math.hypot(p.x - x, p.z - z);
       if (blocked && t.honk <= 0) {
