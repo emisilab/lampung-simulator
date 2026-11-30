@@ -156,8 +156,10 @@ export class Audio {
     if (this.ctx) this.rainGain.gain.setTargetAtTime(level * 0.16, this.ctx.currentTime, 0.3);
   }
 
-  play(name) {
+  // k = kerasnya (0..1)
+  play(name, k = 1) {
     if (!this.ctx) return;
+    const rate = 0.92 + Math.random() * 0.16;
     const t = this.ctx.currentTime;
     const seq = (notes, gap, opt) => notes.forEach((f, i) => this.tone(f, opt.dur || 0.18, { ...opt, at: t + i * gap }));
     if (name === 'coin') seq([988, 1319], 0.06, { type: 'square', vol: 0.07, dur: 0.12 });
@@ -180,6 +182,17 @@ export class Audio {
     else if (name === 'kentongan') for (let i = 0; i < 10; i++) { const at = t + i * 0.19 - (i > 5 ? (i - 5) * 0.035 : 0); this.tone(430, 0.09, { at, vol: 0.3, to: 300, type: 'triangle' }); this.noise(0.04, 900, 0.3, at); }
     else if (name === 'rev') { this.tone(70, 0.9, { type: 'sawtooth', to: 190, vol: 0.12 }); this.tone(96, 0.9, { type: 'sawtooth', to: 240, vol: 0.08, at: t + 0.15 }); }
     else if (name === 'warning') seq([220, 233, 220, 233], 0.22, { type: 'sawtooth', vol: 0.1, dur: 0.2 });
+    // Suara benturan menurut bahan.
+    else if (name === 'besi') { this.tone(620 * rate, 0.35, { vol: 0.16 * k, type: 'triangle' }); this.tone(1470 * rate, 0.2, { vol: 0.07 * k }); this.noise(0.05, 2600, 0.3 * k); }
+    else if (name === 'kayu') { this.tone(190 * rate, 0.1, { vol: 0.25 * k, to: 110, type: 'triangle' }); this.noise(0.08, 600, 0.5 * k); }
+    else if (name === 'plastik') { this.noise(0.07, 1500 * rate, 0.5 * k); this.tone(330 * rate, 0.07, { vol: 0.08 * k, type: 'square' }); }
+    else if (name === 'botol') for (let i = 0; i < 4; i++) this.tone(1900 + Math.random() * 1500, 0.08, { vol: 0.09 * k, at: t + i * 0.035 });
+    else if (name === 'karet') this.tone(120 * rate, 0.14, { vol: 0.35 * k, to: 70 });
+    else if (name === 'karung') this.noise(0.14, 220, 0.6 * k);
+    else if (name === 'tembok') { this.noise(0.25, 130, 0.9 * k); this.noise(0.1, 1100, 0.2 * k, t + 0.02); }
+    else if (name === 'badan') { this.noise(0.2, 300, 0.8 * k); this.tone(150, 0.25, { vol: 0.2 * k, to: 80, type: 'sawtooth' }); }
+    else if (name === 'tanah' || name === 'batu' || name === 'hewan') this.noise(0.2, name === 'batu' ? 400 : 150, 0.7 * k)
+    else if (name === 'screech') this.noise(0.12, 2400 + Math.random() * 500, 0.07 * k);
     else if (name === 'boom') { this.noise(0.7, 240, 0.7); this.noise(0.5, 3200, 0.1, t + 0.12); }
   }
 }

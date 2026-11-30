@@ -35,6 +35,14 @@ export const ISLANDS = [
 
 export const LAKES = [{ name: 'Danau Ranau', ...toWorld(103.95, -4.87), r: 52 * K }];
 
+// Sungai utama (Way) untuk detail geografi di peta.
+export const RIVERS = [
+  { name: 'Way Tulang Bawang', pts: poly([[104.62, -4.54], [104.92, -4.52], [105.16, -4.48], [105.36, -4.44], [105.62, -4.40], [105.86, -4.36]]) },
+  { name: 'Way Seputih', pts: poly([[104.82, -4.98], [105.08, -4.92], [105.34, -4.86], [105.62, -4.78], [105.86, -4.72]]) },
+  { name: 'Way Sekampung', pts: poly([[104.74, -5.36], [105.00, -5.30], [105.26, -5.22], [105.54, -5.26], [105.82, -5.34]]) },
+  { name: 'Way Semangka', pts: poly([[104.26, -5.06], [104.42, -5.24], [104.56, -5.42], [104.60, -5.50]]) },
+];
+
 const RAW_MOUNTAINS = [
   { name: 'Gunung Pesagi', ...toWorld(104.15, -4.84), r: 150, h: 92 },
   { name: 'Gunung Seminung', ...toWorld(104.03, -4.87), r: 55, h: 34 },
@@ -47,7 +55,7 @@ const RAW_MOUNTAINS = [
 ];
 export const MOUNTAINS = RAW_MOUNTAINS.map((m) => ({ ...m, r: m.r * K * 0.95, h: m.h * 1.75 }));
 
-// Lokasi yang bisa dikunjungi. pad = radius tanah diratakan.
+// Lokasi utama (12 kota/daerah yang punya misi, pantun, dan lompat cepat). pad = radius tanah diratakan.
 const P = (id, name, lon, lat, pad, desc) => ({ id, name, ...toWorld(lon, lat), pad: Math.round(pad * 1.5), desc });
 export const PLACES = [
   P('balam', 'Bandar Lampung', 105.27, -5.39, 70, 'Ibu kota provinsi. Kota di antara bukit dan teluk.'),
@@ -66,16 +74,107 @@ export const PLACES = [
 
 export const place = (id) => PLACES.find((p) => p.id === id);
 
-// Jalan raya: daftar titik (bujur, lintang) atau id lokasi.
-export const ROADS = [
-  ['balam', [105.15, -5.33], 'pringsewu', [104.82, -5.36], 'kotaagung', [104.55, -5.36], [104.37, -5.26], [104.27, -5.08], 'liwa'],
-  ['liwa', [104.09, -5.07], [104.04, -5.17], 'krui'],
-  ['balam', [105.28, -5.26], 'metro', [105.26, -4.96], 'terbanggi', [105.22, -4.64], 'menggala', [105.30, -4.20], [105.36, -3.92]],
-  ['metro', [105.47, -5.08], [105.60, -4.99], 'kambas'],
-  ['balam', [105.38, -5.42], [105.46, -5.56], 'kalianda', [105.66, -5.76], 'siger'],
-  ['pringsewu', [104.99, -5.50], [105.02, -5.64], 'kiluan'],
-  ['liwa', [104.30, -4.80], [104.55, -4.66], [104.88, -4.74], 'terbanggi'],
-].map((r) => r.map((p) => (typeof p === 'string' ? { x: place(p).x, z: place(p).z } : toWorld(...p))));
+// Desa, pekon, tiyuh, dan kawasan wisata cabang di luar jalan lintas utama.
+const V = (id, name, lon, lat, pad, zone, regionId, desc) => ({ id, name, ...toWorld(lon, lat), pad, zone, regionId, desc });
+export const VILLAGES = [
+  V('bagelen', 'Desa Bagelen (Gedong Tataan)', 105.13, -5.40, 26, 'kampung', 'pesawaran', 'Titik nol kolonisasi 1905 dan cikal bakal transmigrasi Indonesia di Pesawaran.'),
+  V('talangindah', 'Pekon Talang Indah', 104.94, -5.26, 24, 'sawah', 'pringsewu', 'Dusun sawah dengan saluran irigasi bersejarah peninggalan tahun 1928.'),
+  V('seputihraman', 'Kampung Bali Seputih Raman', 105.41, -4.93, 28, 'bali', 'lampung_tengah', 'Perkampungan budaya Bali lengkap dengan Candi Bentar dan pura di Lampung Tengah.'),
+  V('pugung', 'Situs Pugung Raharjo', 105.56, -5.12, 26, 'kampung', 'lampung_timur', 'Desa situs megalitikum terlengkap di Lampung dengan punden berundak dan menhir.'),
+  V('tubaba', 'Tiyuh Panaragan (Tubaba)', 105.08, -4.55, 28, 'kampung', 'tulang_bawang_barat', 'Rumah Masjid Baitus Shobur (Islamic Center Tubaba) karya arsitek Andra Matin.'),
+  V('waykanan', 'Kampung Way Kanan', 104.58, -4.53, 24, 'kopi', 'way_kanan', 'Dusun perkebunan kopi dan lada di perbukitan utara Lampung.'),
+  V('sekalabrak', 'Pekon Sekala Brak (Ranau)', 104.06, -4.93, 26, 'kampung', 'lampung_barat', 'Tanah adat Paksi Pak Sekala Brak dengan Lamban Pesagi menuju tepi Danau Ranau.'),
+  V('tanjungsetia', 'Desa Tanjung Setia', 104.06, -5.31, 24, 'damar', 'pesisir_barat', 'Kampung pesisir dan hutan adat Repong Damar, spot ombak selancar dunia.'),
+  V('gigihiu', 'Pekon Kelumbayan', 105.00, -5.74, 22, 'kampung', 'tanggamus', 'Dusun pesisir selatan di sekitar Teluk Kiluan dan arah Pantai Gigi Hiu.'),
+  V('canti', 'Desa Canti (Rajabasa)', 105.55, -5.75, 22, 'kampung', 'lampung_selatan', 'Kampung nelayan di kaki Gunung Rajabasa, gerbang Dermaga Canti menuju Krakatau.'),
+];
+
+export const village = (id) => VILLAGES.find((v) => v.id === id);
+
+// Lebar setengah badan jalan tiap kelas (meter):
+// lintas = 10,8 m (Jalan Lintas Sumatra), provinsi = 8,4 m, desa = 4,6 m (jalan kecil desa/wisata).
+export const ROAD_WIDTHS = {
+  lintas: 5.4,
+  provinsi: 4.2,
+  desa: 2.3,
+};
+
+const refPt = (p) => {
+  if (typeof p !== 'string') return toWorld(...p);
+  const found = place(p) || village(p);
+  return { x: found.x, z: found.z };
+};
+
+const R = (id, name, kind, pts, villageZone = null) => ({
+  id, name, kind, half: ROAD_WIDTHS[kind], villageZone, pts: pts.map(refPt),
+});
+
+// 7 ruas jalan utama (indeks 0..6 tetap terjaga agar kompatibel dengan logika misi & kerusakan)
+// ditambah jaringan jalan kecil / jalan desa bercabang ke desa, situs budaya, dan dermaga.
+export const ROAD_SPECS = [
+  // --- Jalan Lintas Utama & Provinsi ---
+  R('jalinbar', 'Jalan Lintas Barat (Balam–Pringsewu–Kota Agung–Liwa)', 'lintas', [
+    'balam', [105.15, -5.33], 'pringsewu', [104.82, -5.36], 'kotaagung', [104.55, -5.36], [104.37, -5.26], [104.27, -5.08], 'liwa',
+  ]),
+  R('liwa_krui', 'Jalan Lintas Barat (Liwa–Pantai Krui)', 'lintas', [
+    'liwa', [104.09, -5.07], [104.04, -5.17], 'krui',
+  ]),
+  R('jalinteng', 'Jalan Lintas Tengah (Balam–Metro–Terbanggi–Menggala)', 'lintas', [
+    'balam', [105.28, -5.26], 'metro', [105.26, -4.96], 'terbanggi', [105.22, -4.64], 'menggala', [105.30, -4.20], [105.36, -3.92],
+  ]),
+  R('metro_kambas', 'Jalan Provinsi Metro–Way Kambas', 'provinsi', [
+    'metro', [105.47, -5.08], [105.60, -4.99], 'kambas',
+  ]),
+  R('jalinsum_selatan', 'Jalan Lintas Sumatra Selatan (Balam–Kalianda–Bakauheni)', 'lintas', [
+    'balam', [105.38, -5.42], [105.46, -5.56], 'kalianda', [105.66, -5.76], 'siger',
+  ]),
+  R('pringsewu_kiluan', 'Jalan Provinsi Pringsewu–Teluk Kiluan', 'provinsi', [
+    'pringsewu', [104.99, -5.50], [105.02, -5.64], 'kiluan',
+  ]),
+  R('liwa_terbanggi', 'Jalan Lintas Tengah–Barat (Liwa–Bukit Kemuning–Terbanggi)', 'provinsi', [
+    'liwa', [104.30, -4.80], [104.55, -4.66], [104.88, -4.74], 'terbanggi',
+  ]),
+
+  // --- Jalan Kecil / Jalan Desa & Akses Wisata/Dermaga ---
+  R('desa_bagelen', 'Jalan Desa Bagelen (Gedong Tataan)', 'desa', [
+    [105.15, -5.33], [105.14, -5.37], 'bagelen',
+  ], 'kampung'),
+  R('desa_mutun', 'Jalan Pesisir Dermaga Mutun', 'desa', [
+    'balam', [105.265, -5.44], [105.262, -5.485],
+  ], 'kampung'),
+  R('desa_talang', 'Jalan Sawah Pekon Talang Indah', 'desa', [
+    'pringsewu', [104.96, -5.30], 'talangindah',
+  ], 'sawah'),
+  R('desa_bali', 'Jalan Kampung Bali Seputih Raman', 'desa', [
+    [105.26, -4.96], [105.34, -4.95], 'seputihraman',
+  ], 'bali'),
+  R('desa_pugung', 'Jalan Desa Situs Pugung Raharjo', 'desa', [
+    [105.47, -5.08], [105.51, -5.11], 'pugung',
+  ], 'kampung'),
+  R('desa_tubaba', 'Jalan Tiyuh Panaragan (Islamic Center Tubaba)', 'desa', [
+    [105.22, -4.64], [105.15, -4.60], 'tubaba',
+  ], 'kampung'),
+  R('desa_waykanan', 'Jalan Kebun Kampung Way Kanan', 'desa', [
+    [104.55, -4.66], [104.56, -4.59], 'waykanan',
+  ], 'kopi'),
+  R('desa_sekalabrak', 'Jalan Adat Sekala Brak – Danau Ranau', 'desa', [
+    'liwa', [104.12, -4.97], 'sekalabrak',
+  ], 'kampung'),
+  R('desa_tanjungsetia', 'Jalan Repong Damar – Tanjung Setia', 'desa', [
+    'krui', [104.01, -5.26], 'tanjungsetia',
+  ], 'damar'),
+  R('desa_kelumbayan', 'Jalan Pesisir Pekon Kelumbayan', 'desa', [
+    'kiluan', [105.05, -5.74], 'gigihiu',
+  ], 'kampung'),
+  R('desa_canti', 'Jalan Desa Canti – Dermaga Canti', 'desa', [
+    'kalianda', [105.565, -5.725], 'canti',
+  ], 'kampung'),
+  R('desa_bakauheni', 'Jalan Turunan Pelabuhan Bakauheni', 'desa', [
+    'siger', [105.758, -5.884], [105.770, -5.904],
+  ], 'kampung'),
+];
+
+export const ROADS = ROAD_SPECS.map((r) => r.pts);
 
 // Dermaga perahu
 const D = (id, name, lon, lat) => ({ id, name, ...toWorld(lon, lat) });

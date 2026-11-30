@@ -15,7 +15,7 @@ const OUT = new URL('../public/voice/', import.meta.url).pathname;
 const CAST = {
   Kamu: [0.84, 1.07], Tamong: [0.72, 0.9], 'Bu Ratna': [1.02, 1.04], 'Bi Sari': [0.93, 1.0], 'Atu Melia': [1.1, 0.99],
   'Mas Jagawana': [0.81, 1.02], 'Pakde Warno': [0.74, 0.97], 'Wak Bahri': [0.7, 0.92], 'Bang Ombak': [0.87, 1.12],
-  'Bang Udin': [0.79, 1.04], 'Pak Herman': [0.76, 0.95], Warga: [0.8, 1.03], 'Warga Ibu': [0.97, 1.03],
+  'Bang Udin': [0.79, 1.04], 'Pak Herman': [0.76, 0.95], Warga: [0.8, 1.03], 'Warga Ibu': [0.97, 1.03], 'Warga Anak': [1.3, 1.08], 'Warga Sepuh': [0.66, 0.86],
   'Penjaga Warung': [0.95, 1.06], 'Bang Parkir': [0.83, 1.15], Pantun: [0.74, 0.86], 'Tukang Tambal': [0.77, 1.05],
   'Ketua Ronda': [0.71, 0.99], 'Penjual Bensin': [0.99, 1.07], 'Petugas SPBU': [1.05, 1.1], Pencerita: [0.88, 0.92], 'Orang Asing': [0.78, 1.14],
 };

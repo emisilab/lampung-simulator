@@ -4,10 +4,12 @@ import { Scenery } from './scenery.js';
 import { planZones } from './zones.js';
 import { planSettlement } from './settlement.js';
 import { buildRoads } from './roadmesh.js';
-import { PLACES, DOCKS, place, ISLANDS, WORLD_HALF } from './geo.js';
+import { PLACES, VILLAGES, DOCKS, place, village, ISLANDS, WORLD_HALF } from './geo.js';
 import { bake, boat, box, cyl, ball, group } from './models.js';
 import * as L from './landmarks.js';
 import { Potholes } from './potholes.js';
+import { Props } from './props.js';
+import { waveHeight, SEA_LEVEL } from './waves.js';
 import { rng } from '../core/math.js';
 
 const SEA_STEP = 14;
@@ -37,6 +39,7 @@ export class World {
     this.roadMaterials = roads.materials;
     this.buildHash();
     this.scenery = new Scenery(this, scene, this.zones, this.settlement, this.blockers);
+    this.props = new Props(this, scene);
   }
 
   // Suasana di titik tertentu: nama zona atau null (alam liar).
@@ -105,18 +108,53 @@ export class World {
       );
     };
     this.sea = new THREE.Mesh(geo, material);
-    this.sea.position.y = -0.1;
+    this.sea.position.y = SEA_LEVEL;
     this.scene.add(this.sea);
   }
 
   buildLandmarks() {
     const at = (id, dx, dz) => [place(id).x + dx, place(id).z + dz];
     const circles = (list, r) => list.map(([x, z]) => [x, z, r]);
+    // Cari titik aman dekat lokasi tujuan yang tidak menabrak jalan mana pun.
+    const safeNear = (base, dx, dz, roadGap = 11) => {
+      for (let k = 0; k < 24; k++) {
+        const a = k * 0.72, r = k === 0 ? 0 : 4 + k * 2.1;
+        const x = base.x + dx + Math.cos(a) * r, z = base.z + dz + Math.sin(a) * r;
+        if (this.y(x, z) > 1.5 && !this.terrain.onRoad(x, z, roadGap)) return [x, z];
+      }
+      return [base.x + dx, base.z + dz];
+    };
 
-    this.add(L.tuguGajah(), ...at('balam', 26, 20), { collide: [[0, 0, 8.6]], clear: 14 });
-    this.add(L.nuwoSesat(), ...at('balam', -12, -22), { collide: circles([[-4.5, 0], [0, 0], [4.5, 0]], 3.4), clear: 13 });
-    this.add(L.menaraSiger(), ...at('siger', 0, -16), { collide: circles([[-8, 0], [0, 0], [8, 0]], 6.5), clear: 24 });
-    this.add(L.gapura('BAKAUHENI · TITIK NOL SUMATRA'), ...at('siger', -22, 8), { rot: Math.PI / 2, collide: [[-6.5, 0, 0.9], [6.5, 0, 0.9]] });
+    // Ikon utama Bandar Lampung & Menara Siger Bakauheni
+    this.add(L.tuguGajah(), ...safeNear(place('balam'), 28, 22, 13), { collide: [[0, 0, 11.4]], clear: 17 });
+    this.add(L.nuwoSesat(), ...safeNear(place('balam'), -14, -24, 12), { collide: circles([[-5.2, 0], [0, 0], [5.2, 0]], 3.8), clear: 15 });
+    this.add(L.menaraSiger(), ...at('siger', 0, -16), { collide: circles([[-10, 0], [0, 0], [10, 0]], 7.5), clear: 28 });
+    this.add(L.gapura('BAKAUHENI · TITIK NOL SUMATRA'), ...at('siger', -24, 10), { rot: Math.PI / 2, collide: [[-7.8, 0, 1.1], [7.8, 0, 1.1]], clear: 11 });
+    this.add(L.mercusuar('MERCUSUAR BAKAUHENI'), ...safeNear(place('siger'), 34, 24, 9), { collide: [[0, 0, 3.4]], clear: 10 });
+
+    // Ikon kota utama lainnya
+    this.add(L.tuguBambu(), ...safeNear(place('pringsewu'), -18, 16, 10), { collide: [[0, 0, 6.4]], clear: 12 });
+    this.add(L.gerbangKambas(), ...safeNear(place('kambas'), -16, 18, 10), { collide: [[-6.2, 0, 1.1], [6.2, 0, 1.1]], clear: 11 });
+    this.add(L.menaraOmbak('PANTAI KRUI · WSL PRO'), ...safeNear(place('krui'), -20, -14, 9), { collide: [[0, 0, 3.2]], clear: 9 });
+
+    // Landmark ikonik di desa-desa cabang (VILLAGES)
+    this.add(L.masjidTubaba(), ...safeNear(village('tubaba'), -16, -12, 13), { collide: circles([[-3, -1], [8, 1]], 7), clear: 18 });
+    this.add(L.puraBali(), ...safeNear(village('seputihraman'), 14, -14, 11), { collide: circles([[-4, 0], [4, 0]], 6), clear: 15 });
+    this.add(L.lambanPesagi(), ...safeNear(village('sekalabrak'), -14, -12, 10), { collide: circles([[-2, 0], [6, -1]], 4.5), clear: 13 });
+    this.add(L.talangIndah(), ...safeNear(village('talangindah'), 0, -16, 11), { collide: circles([[-10, 0], [0, 0], [10, 0]], 2.2), clear: 15 });
+    this.add(L.situsMegalitik(), ...safeNear(village('pugung'), 16, -14, 11), { collide: [[0, 0, 7.6]], clear: 15 });
+    this.add(L.menaraOmbak('TANJUNG SETIA · SURF SPOT'), ...safeNear(village('tanjungsetia'), -14, 12, 9), { collide: [[0, 0, 3.2]], clear: 9 });
+    this.add(L.mercusuar('MERCUSUAR DESA CANTI'), ...safeNear(village('canti'), -16, 14, 9), { collide: [[0, 0, 3.4]], clear: 10 });
+
+    // Papan penanda nama tiap desa cabang di pinggir pintu masuk desa.
+    for (const v of VILLAGES) {
+      const [sx, sz] = safeNear(v, 9, 9, 6);
+      const sign = group(cyl(0.11, 0.14, 3.2, 0x5c3a21, 0, 1.6, 0, 6));
+      const tag = L.label(v.name.toUpperCase(), { size: 0.62, bg: '#2f4f2f', fg: '#fff3d6' });
+      tag.position.y = 3.5;
+      sign.add(tag);
+      this.add(sign, sx, sz, { collide: [[0, 0, 0.4]], clear: 3 });
+    }
 
     // Tapak Way Kambas: kandang gajah
     const [kx, kz] = at('kambas', 20, -18);
@@ -130,10 +168,10 @@ export class World {
     this.add(fence, kx, kz, { clear: 22 });
     this.spots.kandang = { x: kx, z: kz };
 
-    // Gerbang tiap daerah
+    // Gerbang lebar tiap daerah utama (muat jalan lintas 10,8 m)
     for (const p of PLACES) {
       if (p.id === 'siger') continue;
-      this.add(L.gapura(p.name.toUpperCase()), p.x - 4, p.z + p.pad * 0.8, { collide: [[-6.5, 0, 0.9], [6.5, 0, 0.9]], clear: 9 });
+      this.add(L.gapura(p.name.toUpperCase()), p.x - 4, p.z + p.pad * 0.8, { collide: [[-7.8, 0, 1.1], [7.8, 0, 1.1]], clear: 11 });
     }
 
     // Asap Anak Krakatau
@@ -165,7 +203,7 @@ export class World {
       for (let i = 0; i < 90; i++) {
         const a = i * 2.4, d = 22 + i * 0.5;
         const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
-        if (this.terrain.onRoad(x, z, 11) || this.y(x, z) < 1.4 || this.blockers.some((b) => Math.hypot(x - b.x, z - b.z) < b.r + 5)) continue;
+        if (this.terrain.onRoad(x, z, 8.5) || this.y(x, z) < 1.4 || this.blockers.some((b) => Math.hypot(x - b.x, z - b.z) < b.r + 5)) continue;
         const rot = Math.atan2(p.x - x, p.z - z);
         this.add(L.shop(names[p.id]), x, z, { rot, collide: [[-1.4, -0.3, 2], [1.4, -0.3, 2]], clear: 7 });
         this.shops.push({ x: x + Math.sin(rot) * 4.4, z: z + Math.cos(rot) * 4.4, name: names[p.id], place: p.id });
@@ -225,20 +263,31 @@ export class World {
     for (const list of this.dynamic?.values() || []) for (const c of list) this.hashPut(c);
   }
 
-  // Dorong posisi keluar dari semua benda padat. Mengembalikan true bila menabrak.
-  resolve(pos, radius) {
-    let hit = false;
+  // Benda padat yang sedang ditembus lingkaran ini. Semak dan sejenisnya ditandai soft (bisa diterobos).
+  contacts(pos, radius) {
+    const out = [];
     const i = Math.floor(pos.x / 12), j = Math.floor(pos.z / 12);
     for (let a = i - 1; a <= i + 1; a++)
       for (let b = j - 1; b <= j + 1; b++)
         for (const c of this.hash.get(`${a},${b}`) || []) {
-          const dx = pos.x - c.x, dz = pos.z - c.z, d = Math.hypot(dx, dz), min = c.r + radius;
-          if (d < min && d > 1e-4) {
-            pos.x = c.x + (dx / d) * min;
-            pos.z = c.z + (dz / d) * min;
-            hit = true;
-          }
+          const dx = pos.x - c.x, dz = pos.z - c.z, min = c.r + radius;
+          if (Math.abs(dx) >= min || Math.abs(dz) >= min) continue;
+          const d = Math.hypot(dx, dz);
+          if (d < min && d > 1e-4)
+            out.push({ nx: dx / d, nz: dz / d, depth: c.soft ? 0 : min - d, material: c.m || 'tembok', soft: c.soft || 0 });
         }
+    return out;
+  }
+
+  // Dorong posisi keluar dari semua benda padat. Mengembalikan true bila menabrak.
+  resolve(pos, radius) {
+    let hit = false;
+    for (const c of this.contacts(pos, radius)) {
+      if (c.soft) continue;
+      pos.x += c.nx * c.depth;
+      pos.z += c.nz * c.depth;
+      hit = true;
+    }
     return hit;
   }
 
@@ -264,6 +313,7 @@ export class World {
 
   update(dt, time) {
     this.seaTime.value = time;
+    this.time = time;
     for (const p of this.smoke) {
       const u = p.userData;
       u.t = (u.t + dt * 0.055) % 1;
@@ -271,7 +321,7 @@ export class World {
       p.scale.setScalar(2 + u.t * 8);
     }
     for (const d of this.docks) {
-      d.boat.position.y = Math.sin(time * 1.4 + d.x) * 0.12;
+      d.boat.position.y = waveHeight(d.boat.position.x, d.boat.position.z, time);
       d.boat.rotation.z = Math.sin(time + d.z) * 0.03;
     }
   }

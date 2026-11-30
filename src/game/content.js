@@ -210,6 +210,12 @@ export const TRAFFIC_QUIPS = {
     'Truk kelebihan muatan lewat. Aspal di bawahnya terdengar mengeluh.',
     'Stiker truk: "Sabar ya, lagi nanjak. Sama, aku juga."',
   ],
+  mobil: [
+    'Mobil lewat pelan menghindari lubang. Sopirnya komat-kamit, mungkin berdoa.',
+    'Stiker mobil: "Jaga jarak, bukan jaga hati".',
+    'Pengemudi mobil: "Maaf, Dek, ban saya sayang velgnya."',
+    'Klakson mobil dua kali. Artinya "terima kasih" atau "minggir", tergantung mood.',
+  ],
   bus: ['Bus lewat sambil telolet. Anak-anak di pinggir jalan bahagia.', 'Bus antarkota menyalip. Kardus di atapnya ikut deg-degan.'],
 };
 
