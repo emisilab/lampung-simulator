@@ -2,6 +2,7 @@
 // dengan instancing: ratusan rumah tetap ringan. Depan bangunan menghadap +Z.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { STILT, stiltSolids } from './stilt.js';
 
 const tmp = new THREE.Matrix4(), quat = new THREE.Quaternion(), euler = new THREE.Euler();
 const ONE = new THREE.Vector3(1, 1, 1);
@@ -59,7 +60,7 @@ function kit() {
 const make = (fn, solids, size = [1, 1, 1]) => () => {
   const k = kit();
   fn(k);
-  const out = k.done((solids || []).map(([x, z, r]) => [x * size[0], z * size[2], r * size[0]]));
+  const out = k.done((solids || []).map(([x, z, r, lo, hi]) => (lo === undefined && hi === undefined ? [x * size[0], z * size[2], r * size[0]] : [x * size[0], z * size[2], r * size[0], lo, hi])));
   out.body.scale(...size);
   out.glow?.scale(...size);
   return out;
@@ -81,16 +82,93 @@ function brickHouse(k, wall, roof, trim) {
   k.blob(0.55, 0x3f8a3a, 3.4, 1.4, 4.4);
 }
 
+// Rumah panggung Lampung: kolong tinggi, serambi berpagar, tangga kayu, dinding papan, atap pelana.
+// Ukurannya sesuai denah di stilt.js: ruangan berongga, pintu di tengah, isi rumah sederhana.
 function stilt(k, wall, roof) {
-  for (const x of [-3.9, 0, 3.9]) for (const z of [-2.6, 0.2, 2.6]) k.cyl(0.22, 0.26, 4.4, 0x4d3422, x, 0.1, z);
-  k.box(9, 0.3, 7.6, 0x6e4a2c, 0, 2.25, 0.5);
-  k.box(8.4, 3.1, 5.4, wall, 0, 3.9, -0.4);
-  k.gable(10, 7.2, 3, roof, 0, 5.4, -0.4, Math.PI / 2);
-  k.box(1.4, 2.4, 0.12, 0x3d2616, 0, 3.55, 2.35);
-  for (const x of [-2.7, 2.7]) k.light(1.5, 1.2, 0.14, x, 4.1, 2.35);
-  for (let x = -4.2; x <= 4.2; x += 0.75) if (Math.abs(x) > 1.1) k.box(0.13, 1, 0.13, 0xe5c15a, x, 2.9, 4.15);
-  k.box(8.8, 0.14, 0.14, 0xe5c15a, 0, 3.42, 4.15);
-  for (let i = 0; i < 6; i++) k.box(2, 0.2, 0.55, 0x6e4a2c, 0, 2.05 - i * 0.4, 4.5 + i * 0.45);
+  const { floor: F, half: W, back, front, porchEnd, stairEnd, stairHalf, doorHalf, doorHeight, wallHeight } = STILT;
+  const wood = 0x6e4a2c, dark = 0x4d3422, plank = new THREE.Color(wall).multiplyScalar(0.82).getHex();
+  const top = F + wallHeight;
+  // Tiang kolong beralas batu, dan barang-barang yang biasa disimpan di bawah rumah.
+  for (const x of [-3.3, 0, 3.3]) for (const z of [-2.2, 0, 2.2, 3.0]) {
+    k.cyl(0.17, 0.21, F + 1.6, dark, x, (F - 1.6) / 2, z);
+    k.box(0.5, 0.28, 0.5, 0x86807a, x, -0.12, z);
+  }
+  k.box(7.4, 0.14, 0.14, dark, 0, F - 0.35, 2.2); // balok pengikat
+  k.box(7.4, 0.14, 0.14, dark, 0, F - 0.35, -2.2);
+  for (let i = 0; i < 6; i++) k.cyl(0.11, 0.11, 0.8, 0x7a4a2a, -2.6 + i * 0.2, 0.3, -1.6, 5, 0, 0, 0.12); // kayu bakar
+  k.cyl(0.4, 0.34, 0.85, 0x9a5a38, 2.0, 0.42, -1.5, 8); // gentong
+  // Lantai papan: ruangan dan serambi.
+  k.box(2 * W + 0.4, 0.2, porchEnd - back + 0.4, wood, 0, F - 0.1, (porchEnd + back) / 2);
+  for (let x = -W + 0.5; x < W; x += 0.6) k.box(0.03, 0.02, porchEnd - back, dark, x, F + 0.005, (porchEnd + back) / 2);
+  // Dinding papan dengan alur datar.
+  const planks = (w, d, x, z) => { for (let i = 0; i < 6; i++) k.box(w, 0.03, d, plank, x, F + 0.35 + i * 0.4, z); };
+  k.box(2 * W, wallHeight, 0.14, wall, 0, F + wallHeight / 2, back);
+  planks(2 * W + 0.02, 0.17, 0, back);
+  for (const sx of [-1, 1]) {
+    k.box(0.14, wallHeight, front - back, wall, sx * W, F + wallHeight / 2, (front + back) / 2);
+    planks(0.17, front - back + 0.02, sx * W, (front + back) / 2);
+  }
+  const panel = (x0, x1) => {
+    k.box(x1 - x0, wallHeight, 0.14, wall, (x0 + x1) / 2, F + wallHeight / 2, front);
+    for (let i = 0; i < 6; i++) k.box(x1 - x0 + 0.02, 0.03, 0.17, plank, (x0 + x1) / 2, F + 0.35 + i * 0.4, front);
+  };
+  panel(-W, -doorHalf);
+  panel(doorHalf, W);
+  k.box(2 * doorHalf, wallHeight - doorHeight, 0.14, wall, 0, F + doorHeight + (wallHeight - doorHeight) / 2, front); // ambang atas pintu
+  for (const x of [-doorHalf, doorHalf]) k.box(0.1, doorHeight, 0.2, dark, x, F + doorHeight / 2, front); // kusen
+  k.box(2 * doorHalf + 0.2, 0.1, 0.2, dark, 0, F + doorHeight, front);
+  // Jendela berdaun: kaca menyala di malam hari.
+  for (const x of [-2.3, 2.3]) {
+    k.light(1.0, 0.8, 0.18, x, F + 1.5, front);
+    k.box(1.2, 0.1, 0.22, dark, x, F + 1.95, front); k.box(1.2, 0.1, 0.22, dark, x, F + 1.05, front);
+    k.box(0.1, 0.9, 0.22, dark, x - 0.55, F + 1.5, front); k.box(0.1, 0.9, 0.22, dark, x + 0.55, F + 1.5, front);
+  }
+  k.light(0.8, 0.7, 0.18, -W, F + 1.5, -0.4); k.light(0.8, 0.7, 0.18, W, F + 1.5, -0.4);
+  // Langit-langit dan atap pelana dengan teritis lebar.
+  k.box(2 * W - 0.2, 0.08, front - back - 0.2, 0x8a6a48, 0, top, (front + back) / 2);
+  const span = 3.45, rise = 1.95, ang = Math.atan2(rise, span), len = Math.hypot(span, rise) + 0.35;
+  const mid = 0.2, ridge = top + rise - 0.1;
+  k.box(2 * W + 1.2, 0.14, len, roof, 0, ridge - rise / 2 + 0.05, mid + span / 2 - 0.05, ang);
+  k.box(2 * W + 1.2, 0.14, len, roof, 0, ridge - rise / 2 + 0.05, mid - span / 2 + 0.05, -ang);
+  k.box(2 * W + 1.3, 0.2, 0.34, dark, 0, ridge + 0.04, mid);
+  // Segitiga papan di sisi kiri-kanan atap, dengan hiasan bertingkat.
+  for (const sx of [-1, 1]) for (let i = 0; i < 5; i++) {
+    const w = (span - 0.35) * 2 * (1 - i / 5) - 0.2;
+    k.box(0.12, rise / 5 + 0.02, Math.max(0.3, w), plank, sx * (W + 0.02), top + 0.1 + i * (rise / 5), mid);
+  }
+  // Tiang serambi dan pagar.
+  for (const sx of [-1, 1]) {
+    k.box(0.16, wallHeight, 0.16, dark, sx * (W - 0.05), F + wallHeight / 2, porchEnd - 0.05);
+    k.box(0.1, 0.1, porchEnd - front, dark, sx * W, F + 0.95, (porchEnd + front) / 2);
+    for (let z = front + 0.25; z < porchEnd - 0.1; z += 0.3) k.box(0.06, 0.8, 0.06, 0xe5c15a, sx * W, F + 0.5, z);
+    const x0 = sx > 0 ? stairHalf + 0.1 : -W, x1 = sx > 0 ? W : -stairHalf - 0.1;
+    k.box(x1 - x0, 0.1, 0.1, dark, (x0 + x1) / 2, F + 0.95, porchEnd);
+    for (let x = x0 + 0.2; x < x1 - 0.1; x += 0.35) k.box(0.06, 0.8, 0.06, 0xe5c15a, x, F + 0.5, porchEnd);
+  }
+  k.box(2 * W, 0.1, 0.16, dark, 0, top - 0.05, porchEnd - 0.05); // balok depan serambi
+  // Tangga kayu: anak tangga, tali tangga, dan pegangan.
+  const steps = 8, run = (stairEnd - porchEnd) / steps;
+  for (let i = 0; i < steps; i++) {
+    const h = F * (1 - (i + 1) / (steps + 0.4));
+    k.box(2 * stairHalf, 0.09, run + 0.04, wood, 0, h, porchEnd + run * (i + 0.5));
+  }
+  for (const sx of [-1, 1]) {
+    const L = Math.hypot(stairEnd - porchEnd, F), a = Math.atan2(F, stairEnd - porchEnd);
+    k.box(0.1, 0.22, L, dark, sx * stairHalf, F / 2 - 0.15, (porchEnd + stairEnd) / 2, a);
+    k.box(0.07, 0.07, L, dark, sx * (stairHalf + 0.06), F / 2 + 0.85, (porchEnd + stairEnd) / 2, a);
+    k.box(0.1, 1.0, 0.1, dark, sx * (stairHalf + 0.06), F + 0.35, porchEnd + 0.05);
+    k.box(0.1, 0.8, 0.1, dark, sx * (stairHalf + 0.06), 0.4, stairEnd - 0.05);
+  }
+  // Isi rumah: tikar, lemari, kasur, meja rendah, dan tungku.
+  k.box(2.6, 0.03, 1.8, 0xb5883a, -1.6, F + 0.03, -0.5);
+  k.box(1.6, 1.7, 0.5, 0x5b3a22, -2.7, F + 0.85, back + 0.35);
+  k.box(1.9, 0.3, 1.0, 0xc9bfa8, 2.2, F + 0.15, -1.9);
+  k.box(0.6, 0.12, 0.35, 0xe8e0d0, 2.9, F + 0.4, -1.9);
+  k.box(0.9, 0.3, 0.6, 0x7a5332, -1.6, F + 0.15, -0.5);
+  k.box(1.3, 0.12, 1.0, 0x4d4a47, -2.5, F + 0.55, -1.0);
+  k.box(1.5, 0.08, 0.4, 0x7a5332, -2.6, F + 1.4, back + 0.3); // rak dapur
+  k.light(0.3, 0.3, 0.3, 0.8, top - 0.3, -0.6); // lampu gantung
+  k.box(0.04, 0.35, 0.04, dark, 0.8, top - 0.12, -0.6);
 }
 
 function bottleRack(k, x, z) {
@@ -106,8 +184,8 @@ export const BUILDINGS = {
   tembok1: make((k) => brickHouse(k, 0xe8dcc2, 0xa84a30, 0x8a5a3c), WIDE, HOUSE),
   tembok2: make((k) => brickHouse(k, 0x9fc4b4, 0x7d3a2a, 0x2f6b5a), WIDE, HOUSE),
   tembok3: make((k) => brickHouse(k, 0xe6b98a, 0x4a5d6b, 0x8c3d2e), WIDE, HOUSE),
-  panggung1: make((k) => stilt(k, 0x9c6b3f, 0x8e3326), WIDE, HOUSE),
-  panggung2: make((k) => stilt(k, 0x7f6a55, 0x5b6066), WIDE, HOUSE),
+  panggung1: make((k) => stilt(k, 0x9c6b3f, 0x8e3326), stiltSolids()),
+  panggung2: make((k) => stilt(k, 0x7f6a55, 0x5b6066), stiltSolids()),
   warung: make((k) => {
     k.box(7, 3, 5, 0x8d8377, 0, -1.3, 0);
     k.box(6.4, 3.4, 4, 0xd9c9a5, 0, 1.9, -0.6);

@@ -4,6 +4,7 @@ import { Scenery } from './scenery.js';
 import { planZones } from './zones.js';
 import { planSettlement } from './settlement.js';
 import { buildRoads } from './roadmesh.js';
+import { STILT, isStilt, toLocal, stiltSurface, insideRoom } from './stilt.js';
 import { PLACES, VILLAGES, DOCKS, GATES, LOCALITIES, ROAD_SPECS, place, village, gate, ISLANDS, WORLD_HALF } from './geo.js';
 import { bake, boat, box, cyl, ball, group } from './models.js';
 import * as L from './landmarks.js';
@@ -33,6 +34,13 @@ export class World {
     this.buildTowns();
     this.settlement = planSettlement(this.terrain, this.zones, this.blockers);
     this.dynamic = new Map(); // benda padat dari petak yang sedang dimuat
+    this.stilts = new Map(); // rumah panggung yang bisa dinaiki, per petak 12 m
+    for (const it of this.settlement.items) {
+      if (!isStilt(it.type)) continue;
+      const key = `${Math.floor(it.x / 12)},${Math.floor(it.z / 12)}`;
+      if (!this.stilts.has(key)) this.stilts.set(key, []);
+      this.stilts.get(key).push(it);
+    }
     this.potholes = new Potholes(this, scene, this.zones);
     this.structures.push(...this.potholes.props);
     const roads = buildRoads(this.terrain, this.potholes.levels, this.zones);
@@ -336,15 +344,43 @@ export class World {
     }
   }
 
-  // Tinggi permukaan yang bisa diinjak (tanah, badan/bahu jalan, dan papan dermaga).
-  ground(x, z) {
+  // Tinggi permukaan yang bisa diinjak (tanah, badan/bahu jalan, lantai rumah panggung, dan papan dermaga).
+  // py (opsional) = tinggi kaki saat ini: yang sudah di atas boleh berdiri di lantai atau tangga rumah panggung.
+  ground(x, z, py) {
     const h = this.terrain.groundHeight(x, z);
+    if (py !== undefined) {
+      const it = this.stiltAt(x, z);
+      if (it) {
+        const s = stiltSurface(...localOf(it, x, z), py - it.y);
+        if (s !== null && it.y + s > h) return it.y + s;
+      }
+    }
     for (const d of this.docks) {
       const rx = x - d.x, rz = z - d.z;
       const along = rx * d.dx + rz * d.dz, side = Math.abs(rx * d.dz - rz * d.dx);
       if (along > -1 && along < 25 && side < 2.1) return Math.max(h, 1.2);
     }
     return h;
+  }
+
+  // Rumah panggung yang denahnya mencakup titik ini (tangga dan serambi ikut dihitung).
+  stiltAt(x, z) {
+    const i = Math.floor(x / 12), j = Math.floor(z / 12);
+    for (let a = i - 1; a <= i + 1; a++)
+      for (let b = j - 1; b <= j + 1; b++)
+        for (const it of this.stilts.get(`${a},${b}`) || []) {
+          const l = toLocal(it, x, z);
+          if (Math.abs(l.x) <= STILT.half + 0.3 && l.z >= STILT.back - 0.3 && l.z <= STILT.stairEnd + 1.6) return it;
+        }
+    return null;
+  }
+
+  // Apakah kaki di (x, py, z) berada di dalam ruangan rumah panggung? Mengembalikan rumahnya.
+  roomAt(x, z, py) {
+    const it = this.stiltAt(x, z);
+    if (!it) return null;
+    const l = toLocal(it, x, z);
+    return insideRoom(l.x, l.z, py - it.y) ? it : null;
   }
 
   buildHash() {
@@ -362,6 +398,7 @@ export class World {
         for (const c of this.hash.get(`${a},${b}`) || []) {
           const dx = pos.x - c.x, dz = pos.z - c.z, min = c.r + radius;
           if (Math.abs(dx) >= min || Math.abs(dz) >= min) continue;
+          if (pos.y !== undefined && ((c.lo != null && pos.y < c.lo) || (c.hi != null && pos.y > c.hi))) continue;
           const d = Math.hypot(dx, dz);
           if (d < min && d > 1e-4)
             out.push({ nx: dx / d, nz: dz / d, depth: c.soft ? 0 : min - d, material: c.m || 'tembok', soft: c.soft || 0 });
@@ -414,5 +451,10 @@ export class World {
     }
   }
 }
+
+const localOf = (it, x, z) => {
+  const l = toLocal(it, x, z);
+  return [l.x, l.z];
+};
 
 export const makeGroup = group;

@@ -119,3 +119,10 @@ export const ATTENDANT_TOPICS = {
 };
 export const CASHIER_GREET = ['Selamat datang, ada yang bisa dibantu?', 'Silakan, Kak. Mau minum atau mau ke toilet?'];
 export const TOILET = ['Toiletnya bersih. Ada tulisan: "Siram setelah dipakai, kami percaya Anda."', 'Lega. Rp2.000 untuk kebahagiaan, harga yang wajar.'];
+
+// Rumah panggung yang pintunya dibuka tanpa permisi atau didatangi tanpa diundang.
+export const DOOR_OPENED_ON_HOST = ['Eh! Ketok dulu, dong, Dek.', 'Lho, siapa itu? Ada perlu apa?', 'Astaga, kaget saya! Permisi dulu kalau mau masuk.'];
+export const INTRUDER = ['Dek, ini rumah orang. Kalau ada perlu, bilang dulu.', 'Permisi, Dek. Tidak enak masuk rumah orang tanpa diundang.', 'Hei, hei. Silakan menunggu di serambi saja.'];
+export const WELCOME_IN = ['Masuk, masuk! Jangan sungkan, lepas sandalnya saja.', 'Nah, begitu. Duduk di tikar, Dek. Anggap rumah sendiri.'];
+export const EMPTY_HOUSE = ['Rumahnya kosong. Tidak sopan berlama-lama di dalam.', 'Tidak ada orang. Sebaiknya jangan masuk tanpa izin.'];
+export const SLEEPING_INSIDE = ['Ada yang sedang tidur di kasur. Pelan-pelan saja.', 'Dengkurnya terdengar halus. Jangan dibangunkan.'];
