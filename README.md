@@ -16,6 +16,9 @@ Keluargamu akan menggelar Begawi, dan Tamong butuh sembilan bekal dari sembilan 
 ## Isi game
 
 - 12 daerah, 9 misi, 12 pantun tersembunyi, dan 5 dermaga.
+- **Pilih titik mulai** saat permainan baru: rumah Tamong, Pelabuhan Bakauheni (dari Jawa), Bandara Radin Inten II, Menggala (dari Sumatra Selatan), atau Krui (dari Bengkulu). Pintu masuk selain rumah dibuka dengan info praktis dan rencana perjalanan.
+- **Misi perjalanan antarkota (`N`)**: enam rute dengan persinggahan berurutan. Di tiap tempat ada penjelasan singkat, saran, serta jarak dan lama tempuh ke persinggahan berikutnya.
+- **Petunjuk arah di peta (`M`)**: pilih asal dan tujuan untuk melihat garis rute, perkiraan jarak dan waktu asli, serta kecamatan yang dilewati. Rutenya juga muncul di peta kecil.
 - **Pustaka Lampung (`L`)**: knowledge base interaktif berisi data 15 kabupaten/kota, geografi, iklim & musim, masyarakat adat (Saibatin & Pepadun), kamus mini Dialek A & O, Aksara Had Lampung, wisata, kuliner, ekonomi, dan kuis wawasan.
 - **Studio Kustomisasi Karakter & Si Jalu (`C`)**: ubah nama panggilan, 8 preset khas Lampung, warna kulit, postur & tinggi badan, 8 gaya rambut, kumis/jenggot, kacamata, 9 model busana & adat (Baju Adat Tapis, Batik Lampung, Kebaya Tapis, Jaket Touring, Rompi, Hoodie, dll.), kain tapis/sarung/sabuk, 10 penutup kepala (termasuk Mahkota Siger & Peci Tapis), aksesori punggung & leher (ransel, gitar, papan selancar, keranjang kopi, kamera), warna & aksesori Si Jalu serta perahu, 3 slot gaya tersimpan, ditambah **5 atribut karakter** (Kelincahan, Kemudi, Mekanik, Karisma & Adat, Insting Jelajah) dan **8 bakat khas Lampung** yang memengaruhi gameplay.
 - **Ekosistem Rumah, Warung, Toko, Bengkel & SPBU yang Hidup**: hampir seribu rumah warga memiliki keluarga penghuni yang bisa diketok pintunya (pintu berayun terbuka dengan lampu hangat malam hari, ngobrol, minta minum, tanya arah, sampai numpang istirahat di teras), penghuni teras/halaman menyapu dan bersantai sesuai jam; seluruh warung dan toko hidup dengan penjaga serta pelanggan yang datang duduk mengobrol; bengkel dijaga montir yang bisa menambal ban; dan setiap SPBU dijaga petugas berseragam, kasir kios, serta motor warga yang keluar-masuk antre mengisi bensin.
@@ -75,6 +78,7 @@ Build desktop saat ini baru dikonfigurasi untuk macOS.
 | Klik-geser, `Q`, `R` | Putar kamera |
 | Scroll | Zoom |
 | `M` | Peta, info daerah, dan lompat cepat |
+| `N` | Misi perjalanan antarkota |
 | `J` atau `Tab` | Buku misi |
 | `C` | Studio kustomisasi karakter, atribut, bakat, dan Si Jalu |
 | `L` | Pustaka Lampung (knowledge base, kamus, dan kuis) |
@@ -134,7 +138,7 @@ Bantuan yang paling dibutuhkan:
 
 ## Tentang isi game
 
-Peta dalam game adalah versi mini yang disederhanakan dan tidak bisa dipakai untuk navigasi. Suasana jalannya terinspirasi dari pemberitaan tentang jalan rusak, tambal jalan swadaya, truk kelebihan muatan, dan kejahatan di jalan sepi. Lokasi kejadian dan karakter bersifat rekaan. Penanda jalan rusak di peta tidak menggambarkan kondisi jalan asli atau tingkat kerawanan daerah mana pun.
+Peta dalam game adalah versi mini yang disederhanakan dan tidak bisa dipakai untuk navigasi. Jarak, waktu tempuh, dan saran perjalanan hanya gambaran awal: cek peta asli dan sumber resmi sebelum berangkat. Suasana jalannya terinspirasi dari pemberitaan tentang jalan rusak, tambal jalan swadaya, truk kelebihan muatan, dan kejahatan di jalan sepi. Lokasi kejadian dan karakter bersifat rekaan. Penanda jalan rusak di peta tidak menggambarkan kondisi jalan asli atau tingkat kerawanan daerah mana pun.
 
 ## Lisensi
 

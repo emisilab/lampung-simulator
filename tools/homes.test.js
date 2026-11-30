@@ -271,6 +271,8 @@ test('simulasi runtime Homes + Solids: ketok pintu rumah, warung, warung cerita,
   // Rumah tembok, panggung, dan Bali: buka pintu, bertamu, tutup pintu bersih.
   for (const type of ['tembok1', 'panggung1', 'bali']) {
     const house = homes.sites.find((s) => s.it.type === type);
+    // Sudah akrab, supaya hasil "numpang duduk" tidak bergantung pada watak rumah pertama di daftar.
+    state.homes[house.id] = { r: 2 };
     move(house, house.shape.knock[0], house.shape.knock[1]);
     assert.match(homes.action()?.act?.[1] || '', /Ketok pintu/);
     nextChoices = ['kenal', 'minum', 'arah', 'mampir', null];

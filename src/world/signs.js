@@ -1,9 +1,9 @@
 // Letak rambu jarak di jalan utama. Jaraknya dihitung menyusuri jalan di game lalu
 // dikembalikan ke skala asli, jadi angkanya mengikuti koordinat peta. Data murni.
-import { PLACES } from './geo.js';
+import { PLACES, gate } from './geo.js';
 import { realKm } from '../game/local-rules.js';
 
-const SHORT = { terbanggi: 'Terbanggi', krui: 'Krui', siger: 'Bakauheni', balam: 'Bandar Lampung', metro: 'Metro', kambas: 'Way Kambas' };
+const SHORT = { pelabuhan: 'Pelabuhan', terbanggi: 'Terbanggi', krui: 'Krui', siger: 'Menara Siger', balam: 'Bandar Lampung', metro: 'Metro', kambas: 'Way Kambas' };
 
 export function planSigns(terrain) {
   const out = [];
@@ -14,7 +14,7 @@ export function planSigns(terrain) {
     for (let i = 1; i < road.length; i++) run.push(run[i - 1] + Math.hypot(road[i].x - road[i - 1].x, road[i].z - road[i - 1].z));
     // Daerah yang dilewati ruas ini, urut dari awal.
     const stops = [];
-    for (const place of PLACES) {
+    for (const place of [...PLACES, gate('pelabuhan')]) {
       let best = -1, bd = 25;
       road.forEach((v, i) => {
         const d = Math.hypot(v.x - place.x, v.z - place.z);

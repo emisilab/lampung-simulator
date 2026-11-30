@@ -733,6 +733,111 @@ export function menaraOmbak(titleText = 'SPOT OMBAK PESISIR BARAT') {
   return g;
 }
 
+// Papan nama kecamatan di tepi jalan, supaya terasa sedang melewati tempat yang nyata.
+export function localitySign(name) {
+  const g = group(cyl(0.07, 0.08, 2.5, 0x8b9096, -0.9, 1.25, 0, 6), cyl(0.07, 0.08, 2.5, 0x8b9096, 0.9, 1.25, 0, 6));
+  const tag = label(name.toUpperCase(), { size: 0.55, bg: '#14548a', fg: '#ffffff' });
+  tag.position.y = 2.9;
+  g.add(tag);
+  return g;
+}
+
+// Halaman parkir berpaving di depan Menara Siger: garis parkir, trotoar, dan pot bunga.
+export function halamanParkir(w = 24, d = 13) {
+  const g = group(box(w, 0.18, d, 0x8f8a80, 0, 0.02, 0), box(7.8, 0.2, d, 0xb9a98a, 0, 0.03, 0));
+  for (let x = -w / 2 + 1; x <= -5; x += 2.2) g.add(box(0.14, 0.02, 4.2, 0xf4f0e6, x, 0.13, d / 2 - 2.8));
+  for (const x of [-w / 2 + 0.6, -4.4, 4.4]) g.add(box(0.9, 0.5, 0.9, 0x8d4f32, x, 0.35, -d / 2 + 0.8), ball(0.55, 0x3b8a42, x, 0.95, -d / 2 + 0.8, 0));
+  return g;
+}
+
+// Terminal penumpang pelabuhan: ruang tunggu beratap, loket tiket, dan papan jurusan. Depan = +Z.
+export function terminalFeri() {
+  const g = new THREE.Group();
+  const cream = 0xf3e6c4, blue = 0x1d5d86, gold = 0xf2b928, glass = 0x274c63;
+  g.add(box(18, 0.4, 9, 0x9a9287, 0, 0.2, 0), box(15, 3.6, 5.2, cream, 0, 2.2, -1.4), box(16.6, 0.4, 8.6, blue, 0, 4.4, 0), box(16.8, 0.16, 8.8, gold, 0, 4.68, 0));
+  for (const x of [-7.6, -2.6, 2.6, 7.6]) g.add(cyl(0.18, 0.2, 3.9, 0xd8d3c2, x, 2.35, 3.5, 8));
+  for (const x of [-5.2, -1.8, 1.8, 5.2]) g.add(box(2.2, 1.5, 0.2, glass, x, 2.5, 1.24), box(2.4, 0.18, 0.5, gold, x, 1.65, 1.35));
+  for (const x of [-5, -2, 1, 4]) g.add(box(1.9, 0.14, 0.7, 0x6e4a2c, x + 0.4, 0.95, 2.6), box(0.14, 0.5, 0.6, 0x3a3f47, x - 0.3, 0.65, 2.6), box(0.14, 0.5, 0.6, 0x3a3f47, x + 1.1, 0.65, 2.6));
+  const crown = sigerCrown(0.2);
+  crown.position.set(0, 4.75, 3.2);
+  g.add(crown);
+  const s = label('TERMINAL PENUMPANG · MERAK ⇄ BAKAUHENI', { size: 0.72, bg: '#123f5e', fg: '#fff3d6' });
+  s.position.set(0, 7.4, 1.5);
+  g.add(s);
+  return g;
+}
+
+// Kapal feri penyeberangan. Haluan menghadap +Z.
+export function kapalFeri() {
+  const g = new THREE.Group();
+  const hull = 0x1d3f63, white = 0xf2f1ea, red = 0xb8332a, glass = 0x274c63;
+  g.add(box(9, 3, 26, hull, 0, 0.8, 0), box(9.1, 0.5, 26.1, red, 0, -0.2, 0), box(8.4, 0.4, 25, 0x8a8f96, 0, 2.5, 0));
+  // Haluan: prisma segitiga setinggi lambung.
+  const bow = new THREE.Shape();
+  bow.moveTo(-4.5, 13);
+  bow.lineTo(4.5, 13);
+  bow.lineTo(0, 20);
+  bow.closePath();
+  const bowGeo = new THREE.ExtrudeGeometry(bow, { depth: 3, bevelEnabled: false });
+  bowGeo.rotateX(Math.PI / 2);
+  const nose = new THREE.Mesh(bowGeo, mat(hull));
+  nose.position.y = 2.3;
+  nose.castShadow = true;
+  g.add(nose);
+  g.add(box(7.6, 2.4, 18, white, 0, 3.9, -1), box(6.4, 2.1, 11, white, 0, 6.1, -2.5), box(5.2, 1.7, 3.6, white, 0, 8, 2));
+  for (const side of [-1, 1])
+    for (let z = -8.5; z <= 6.5; z += 2.5) {
+      g.add(box(0.12, 0.9, 1.4, glass, side * 3.82, 4.1, z));
+      if (z < 2.5 && z > -7) g.add(box(0.12, 0.8, 1.4, glass, side * 3.22, 6.3, z));
+    }
+  g.add(box(4.8, 0.8, 0.12, glass, 0, 8.2, 3.84), cyl(0.85, 1, 3.2, red, 0, 8.7, -5.5, 10), cyl(0.88, 0.88, 0.5, 0x22252b, 0, 10.5, -5.5, 10), cyl(0.07, 0.09, 4, white, 0, 10.6, 2, 6));
+  for (const side of [-1, 1]) for (const z of [-6, -1, 4]) {
+    const raft = cyl(0.45, 0.45, 1.8, 0xe8761f, side * 4.1, 5.35, z, 8);
+    raft.rotation.x = Math.PI / 2;
+    g.add(raft);
+  }
+  return g;
+}
+
+// Bandara kecil: terminal beratap siger, menara pengawas, apron, landas pacu, dan pesawat parkir.
+// Depan terminal = +Z (menghadap jalan), landas pacu di belakang.
+export function bandara() {
+  const g = new THREE.Group();
+  const cream = 0xf1e5c6, red = 0xa8241d, gold = 0xf2b928, glass = 0x2f6076, asphalt = 0x41444c;
+  g.add(box(22, 4.2, 7.5, cream, 0, 2.1, 0), box(23.6, 0.5, 9, red, 0, 4.45, 0), box(23.8, 0.18, 9.2, gold, 0, 4.78, 0), box(19, 2.4, 0.2, glass, 0, 2, 3.82));
+  for (let x = -9.5; x <= 9.5; x += 3.8) g.add(box(0.28, 4.2, 0.4, gold, x, 2.1, 3.95));
+  g.add(box(9, 0.3, 3.4, red, 0, 3.5, 5.4), cyl(0.18, 0.2, 3.4, cream, -4, 1.7, 6.8, 8), cyl(0.18, 0.2, 3.4, cream, 4, 1.7, 6.8, 8));
+  const crown = sigerCrown(0.42);
+  crown.position.set(0, 4.9, 3);
+  g.add(crown);
+  // Menara pengawas.
+  g.add(cyl(1, 1.3, 11, cream, 14.5, 5.5, -1, 8), cyl(2.1, 1.5, 1.9, glass, 14.5, 11.9, -1, 8), cyl(2.35, 2.35, 0.3, red, 14.5, 13, -1, 8), cyl(0.06, 0.08, 2.4, 0xd8d3c2, 14.5, 14.3, -1, 6), ball(0.2, 0xd62828, 14.5, 15.6, -1, 0));
+  // Apron dan landas pacu.
+  g.add(box(30, 0.14, 12, 0x7d7f84, 0, 0.04, -10.5), box(44, 0.16, 7, asphalt, 0, 0.05, -21));
+  for (let x = -19; x <= 19; x += 4.4) g.add(box(2.2, 0.02, 0.3, 0xf4f0e6, x, 0.14, -21));
+  // Pesawat penumpang parkir di apron.
+  const plane = new THREE.Group();
+  const body = cyl(1.15, 1.15, 11, 0xf5f4ef, 0, 2.1, 0, 10);
+  body.rotation.z = Math.PI / 2;
+  const nose = cone(1.15, 2.2, 0xf5f4ef, 6.6, 2.1, 0, 10);
+  nose.rotation.z = -Math.PI / 2;
+  const tail = cone(1.15, 3, 0xf5f4ef, -7, 2.1, 0, 10);
+  tail.rotation.z = Math.PI / 2;
+  plane.add(body, nose, tail, box(2.6, 0.22, 14, 0xdfe2e6, 0.4, 1.9, 0), box(1.5, 3.2, 0.24, red, -7.2, 4, 0), box(1.3, 0.18, 5, 0xdfe2e6, -7.4, 2.4, 0));
+  for (const z of [-3.2, 3.2]) {
+    const engine = cyl(0.55, 0.55, 1.9, 0x8b9096, 1, 1.35, z, 10);
+    engine.rotation.z = Math.PI / 2;
+    plane.add(engine, cyl(0.1, 0.1, 1.1, 0x33373d, -0.4, 0.55, z * 0.4, 6));
+  }
+  for (let x = -3.5; x <= 4.5; x += 1) plane.add(box(0.45, 0.35, 2.34, glass, x, 2.45, 0));
+  plane.position.set(-4, 0, -11.5);
+  g.add(plane);
+  const s = label('BANDARA RADIN INTEN II · LAMPUNG', { size: 1, bg: '#6f1614', fg: '#ffd74a' });
+  s.position.set(0, 10.2, 3);
+  g.add(s);
+  return g;
+}
+
 export function pier(length = 22) {
   const g = new THREE.Group();
   for (let z = 0; z <= length; z += 2) g.add(box(4, 0.3, 1.85, z % 4 ? 0x8a5a34 : 0x9c6b3f, 0, 1.05, z));

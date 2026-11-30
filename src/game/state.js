@@ -9,6 +9,7 @@ export const MAP_VERSION = 2;
 export function freshState() {
   return {
     stage: 'intro', // intro -> bekal -> bebas
+    start: 'rumah', journey: null, journeysDone: [], nav: null, // titik mulai, misi perjalanan, dan tujuan rute di peta
     done: [], active: null, money: 25000, items: [], coins: [], pantun: [], visited: ['balam'], quizSolved: [],
     hat: null, hats: [], pos: null, hour: 7.2, photos: 0, playSeconds: 0,
     tire: 100,
