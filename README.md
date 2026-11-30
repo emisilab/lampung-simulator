@@ -27,6 +27,11 @@ Keluargamu akan menggelar Begawi, dan Tamong butuh sembilan bekal dari sembilan 
 - Warga punya jadwal harian, berteduh saat hujan, dan bisa diajak ngobrol. Dua orang bisa diajak jadi teman jalan (tombol `G`), masing-masing dengan peran.
 - Sepeda, motor, mobil, pikap, angkot, bus, dan truk bisa dinaiki: disewa, dipinjam, atau dirampas. Merampas menurunkan nama baik, membuat warga mengejar, dan teman yang jujur akan pergi. Kendaraannya bisa dikembalikan.
 - Pilihan **Musim Lampung** (Hujan, Pancaroba, Kemarau) dan cuaca dinamis berbasis iklim mikro lokal (seperti kabut pagi Liwa). Hujan membuat jalan licin.
+- Semua kendaraan bisa mundur: berhenti dulu, lalu tahan `S`.
+- Kendaraan parkir, warga, tokoh cerita, dan gajah itu padat. Reaksinya mengikuti bobot: sepeda yang tersenggol bisa rebah, bus tidak bergeser.
+- Suasana ikut cuaca: permukaan basah dan genangan, cipratan, debu di jalan tanah saat kering, asap knalpot, payung warga, dan jas hujan pengendara motor. Daun dan rumput tertiup angin.
+- Warna daerah dari knowledge base: sapaan dialek A atau O, obrolan soal hasil bumi dan kuliner setempat, lapak khas di tepi jalan (tekan `E`), serta rambu hijau berisi perkiraan jarak asli. Kalimat daerah yang baru belum punya rekaman suara.
+- Skala peta: benda berukuran meter, sedangkan jarak antardaerah dipadatkan kira-kira 1:53.
 - Motor perlu bensin. Ban bisa bocor kalau menghantam lubang saat ngebut.
 - Pada malam hari ada begal di ruas sepi. Tidak ada kekerasan atau senjata yang ditampilkan, dan fitur ini bisa dimatikan di menu jeda.
 - Dialog pilihan dengan rekaman suara, bisa dimainkan tanpa internet.
@@ -61,7 +66,7 @@ Build desktop saat ini baru dikonfigurasi untuk macOS.
 
 | Tombol | Fungsi |
 |---|---|
-| `WASD` atau panah | Jalan, gas, rem, belok |
+| `WASD` atau panah | Jalan, gas, rem, mundur, belok |
 | `Shift` | Lari, tambah gas |
 | `Spasi` | Lompat, rem tangan |
 | `E` | Ngobrol, jajan, naik perahu |
