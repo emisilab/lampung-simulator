@@ -50,7 +50,22 @@ kbd { font: 700 13px ui-monospace, Menlo, monospace; background: var(--krem); co
 #minimap { width: 190px; height: 190px; border-radius: 50%; border: 4px solid var(--emas); box-shadow: 0 0 0 3px var(--merah-tua), 0 6px 20px rgba(0,0,0,.35); }
 .hint { font-size: 11px; font-weight: 600; background: rgba(36,20,15,.7); padding: 3px 9px; border-radius: 6px; }
 #speed { position: fixed; right: 16px; bottom: 16px; font-size: 20px; }
+#music-hud { position: fixed; right: 16px; bottom: 62px; display: flex; align-items: center; gap: 8px; background: rgba(36,20,15,.88); border: 2px solid var(--emas); border-radius: 9px; padding: 6px 10px; box-shadow: 0 5px 16px rgba(0,0,0,.35); max-width: min(360px, 84vw); }
+#music-hud.foot { bottom: 16px; }
+#music-hud.hajatan { border-color: #ff66c4; background: rgba(62,16,44,.9); }
+#music-hud .eq { display: inline-flex; align-items: flex-end; gap: 2.5px; height: 15px; flex-shrink: 0; }
+#music-hud .eq i { width: 3px; height: 5px; border-radius: 2px; background: var(--emas); display: block; transition: height .08s linear; }
+#music-hud.hajatan .eq i { background: #ff85d5; }
+#music-hud.muted .eq i { height: 3px !important; opacity: .35; }
+#music-hud .mh-info { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+#music-hud .mh-title { font-size: 13.5px; font-weight: 800; color: var(--krem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#music-hud .mh-sub { font-size: 10.5px; font-weight: 600; color: #f6dca2; opacity: .88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#music-hud .mh-btns { display: inline-flex; gap: 4px; flex-shrink: 0; }
+#music-hud .mh-btn { font-size: 11.5px; font-weight: 800; padding: 3px 7px; border-width: 1.5px; border-radius: 6px; background: var(--merah-tua); border-color: rgba(242,185,40,.65); color: var(--krem); }
+#music-hud .mh-btn:hover { background: var(--merah); }
 #prompt { position: fixed; left: 50%; bottom: 11vh; transform: translateX(-50%); background: rgba(36,20,15,.88); padding: 10px 18px; border-radius: 10px; font-weight: 700; border: 2px solid var(--emas); white-space: nowrap; pointer-events: none; }
+/* Saat naik kendaraan, naikkan petunjuk tombol sedikit supaya tidak menimpa panel musik & speedometer. */
+body:has(#speed:not([hidden])) #prompt { bottom: max(12vh, 118px); }
 
 #mud { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 #mud i { position: absolute; border-radius: 46% 54% 62% 38% / 52% 40% 60% 48%; background: radial-gradient(closest-side, rgba(116,72,38,.78), rgba(104,64,34,.62) 62%, rgba(96,58,30,0)); filter: blur(1px); box-shadow: 19px 13px 0 -43% rgba(104,64,34,.75), -17px -9px 0 -45% rgba(104,64,34,.7), 8px -22px 0 -46% rgba(104,64,34,.65); animation: mud 3.4s ease-in forwards; }
@@ -73,7 +88,7 @@ body:has(#modal .dialog) #toasts { bottom: auto; top: 190px; }
 .toast.out { opacity: 0; transform: translateX(-24px); }
 @keyframes slidein { from { opacity: 0; transform: translateX(-24px); } }
 
-#polaroid { position: fixed; right: 28px; bottom: 70px; width: 270px; background: #fbf7ee; padding: 10px 10px 8px; transform: rotate(4deg); box-shadow: 0 12px 30px rgba(0,0,0,.4); color: var(--tinta); text-align: center; font-weight: 700; opacity: 0; pointer-events: none; }
+#polaroid { position: fixed; right: 28px; bottom: 116px; width: 270px; background: #fbf7ee; padding: 10px 10px 8px; transform: rotate(4deg); box-shadow: 0 12px 30px rgba(0,0,0,.4); color: var(--tinta); text-align: center; font-weight: 700; opacity: 0; pointer-events: none; }
 #polaroid img { width: 100%; display: block; margin-bottom: 6px; }
 #polaroid.play { animation: polaroid 4s ease forwards; }
 @keyframes polaroid { 0% { opacity: 0; transform: translateY(40px) rotate(0); } 10%, 85% { opacity: 1; transform: rotate(4deg); } 100% { opacity: 0; } }
@@ -353,6 +368,34 @@ body:has(#modal .dialog) #toasts { bottom: auto; top: 190px; }
 .cc-trait p { font-size: 12px; font-weight: 500; line-height: 1.38; opacity: .88; }
 
 .cc-footer { display: flex; justify-content: flex-end; gap: 10px; border-top: 2px solid #dfc896; padding-top: 10px; }
+
+/* Pemilih Musik Kendaraan & Hajatan */
+.music-picker { display: flex; flex-direction: column; gap: 12px; }
+.music-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: linear-gradient(135deg, var(--merah-tua), var(--merah)); color: var(--krem); border: 2px solid var(--emas); border-radius: 10px; padding: 11px 13px; }
+.music-head b { display: block; font-size: 15.5px; color: var(--emas); }
+.music-head small { display: block; font-size: 12px; opacity: .9; line-height: 1.4; margin-top: 2px; }
+.track-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.track-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 10px 12px; background: #fffaf0; color: var(--tinta); border: 2px solid #d9c394; border-radius: 10px; }
+.track-card:not(.active):hover:not(:disabled) { background: #f8ebc8; color: var(--tinta); }
+.track-card.featured { border-color: #d9822b; }
+.track-card.active, .track-card.active:hover:not(:disabled) { background: #fff1c9; color: var(--tinta); border-color: var(--merah); box-shadow: 0 0 0 2px var(--emas); }
+.track-top { width: 100%; display: flex; align-items: center; gap: 7px; }
+.track-num { width: 22px; height: 22px; border-radius: 6px; background: var(--merah); color: var(--krem); font-size: 12px; font-weight: 800; display: grid; place-items: center; flex-shrink: 0; }
+.track-card.active .track-num { background: var(--emas); color: var(--tinta); }
+.track-top b { font-size: 14px; color: var(--merah-tua); flex: 1; }
+.track-tag { font-style: normal; font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; background: #f2dfb0; color: var(--merah-tua); }
+.track-card.active .track-tag { background: #2f8a46; color: #fff; }
+.track-card p { font-size: 12px; font-weight: 500; line-height: 1.38; opacity: .86; }
+.hajatan-box { background: #fff6fa; border: 2px solid #e0a6c6; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.hajatan-box-head b { display: block; font-size: 14px; color: #7a1954; }
+.hajatan-box-head small { display: block; font-size: 12px; opacity: .82; margin-top: 2px; }
+.hajatan-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 7px; }
+.hajatan-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #fff; border: 1.5px solid #e7c2d8; border-radius: 8px; padding: 7px 9px; }
+.hajatan-item b { display: block; font-size: 12.5px; color: var(--tinta); }
+.hajatan-item small { display: block; font-size: 11px; opacity: .75; }
+.hajatan-item button { font-size: 11.5px; padding: 5px 8px; flex-shrink: 0; }
+.hajatan-card { display: flex; flex-direction: column; gap: 10px; }
+.hajatan-sub { font-weight: 800; color: var(--merah); font-size: 14px; }
 
 @media (max-width: 760px) {
   .mapwrap { flex-direction: column; }

@@ -70,6 +70,7 @@ export class Rides {
     g.rig.yaw = pl.heading;
     g.audio.play(v.spec.horn === 'whistle' ? 'whistle' : 'horn');
     g.crew.boardAll(v);
+    g.onBoardVehicle?.();
   }
 
   // Dipanggil Player.release: kendaraan selain Si Jalu ditinggal di tempat.

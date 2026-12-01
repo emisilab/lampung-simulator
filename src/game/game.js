@@ -17,6 +17,8 @@ import { Street } from './street.js';
 import { Rides } from './rides.js';
 import { Crew } from './crew.js';
 import { Homes } from './homes.js';
+import { Hajatan } from './hajatan.js';
+import { nextTrackId, trackById, normalizeRideMusic } from '../core/music.js';
 import { chatAgent, greetingFor, rapportOf } from './folk.js';
 import { STALLS } from './local-rules.js';
 import { ASK } from './talk-npc.js';
@@ -70,6 +72,8 @@ export class Game {
     this.crew = new Crew(this);
     this.rides = new Rides(this);
     this.homes = new Homes(this);
+    this.hajatan = new Hajatan(this);
+    this.musicTipShown = false;
     this.solids = new Solids({
       player, life: this.life, world: this.world,
       parked: () => this.rides.fleet.parked,
@@ -612,6 +616,34 @@ export class Game {
     this.persist();
   }
 
+  setRideMusic(id, { silent = false } = {}) {
+    const clean = normalizeRideMusic(id);
+    this.state.settings.rideMusic = clean;
+    if (clean !== 'mati' && !this.state.settings.music) {
+      this.state.settings.music = true;
+      this.audio.setMusic(true);
+    }
+    this.audio.setRideMusic(clean);
+    this.persist();
+    if (!silent) {
+      const t = trackById(clean);
+      const suffix = this.player.mode === 'foot' && clean !== 'mati' ? ' (otomatis diputar saat naik kendaraan)' : '';
+      this.ui.toast(`♪ Musik kendaraan: ${t.name}${suffix}`, clean === 'mati' ? '' : 'good');
+    }
+  }
+
+  cycleRideMusic(dir = 1) {
+    const next = nextTrackId(this.state.settings.rideMusic, dir);
+    this.setRideMusic(next);
+  }
+
+  onBoardVehicle() {
+    if (this.musicTipShown) return;
+    this.musicTipShown = true;
+    const t = trackById(this.state.settings.rideMusic);
+    this.ui.toast(`♪ Musik kendaraan: ${t.name}. Tekan V untuk pilih lagu (ada Remix Lampung!) atau X untuk ganti cepat.`, 'fact');
+  }
+
   setNav(id) {
     this.state.nav = id ? { id } : null;
     this.routeAge = 0;
@@ -772,9 +804,11 @@ export class Game {
       const dock = this.world.docks.find((d) => close(d.x + d.dx * 16, d.z + d.dz * 16, 13));
       const folk = this.life.nearestFolk(p, 3);
       const home = this.homes.action();
+      const hajatanAct = this.hajatan.action();
       const folkD = folk ? Math.hypot(folk.mesh.position.x - p.x, folk.mesh.position.z - p.z) : Infinity;
       if (out.length) { /* aksi jalanan sudah mengisi tombol E */ } else if (shop) out.push(['E', `Jajan di ${shop.name}`, () => this.openShop(shop)]);
-      else if (dock) out.push(['E', `Naik perahu (${dock.name})`, () => { pl.board(dock); this.rig.yaw = pl.heading; this.audio.play('splash'); }]);
+      else if (dock) out.push(['E', `Naik perahu (${dock.name})`, () => { pl.board(dock); this.rig.yaw = pl.heading; this.audio.play('splash'); this.onBoardVehicle(); }]);
+      else if (hajatanAct) out.push(hajatanAct);
       else if (this.nearStall(p)) out.push(this.stallAction(this.nearStall(p)));
       else if (home && home.dist <= folkD) out.push(home.act);
       else if (folk) out.push(['E', `Ngobrol dengan ${rapportOf(this.state, folk) ? folk.p.name : folk.p.title.toLowerCase()}`, () => this.chatFolk(folk)]);
@@ -867,6 +901,7 @@ export class Game {
     this.animateSpeech(dt, time);
     this.street.update(dt);
     this.homes.update(dt);
+    this.hajatan.update(dt, time);
     this.life.crowd.update(dt, {
       player: pl, hour: this.state.hour, wet: pl.wet, rain: pl.rain || 0, time, busy: this.ui.busy, rough: pl.surface >= 2,
       rapport: (id) => this.state.rapport?.[id] || 0,
