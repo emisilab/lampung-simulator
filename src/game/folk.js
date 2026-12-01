@@ -31,7 +31,7 @@ export function greetingFor(state, a) {
 }
 
 // Kabar: kadang urusan warga sendiri, kadang kabar misi orang lain di daerah itu.
-function news(state, a) {
+export function news(state, a) {
   const t = TALK[a.p.arch];
   const open = QUESTS.filter((q) => !state.done.includes(q.id));
   const roll = Math.random();
@@ -45,7 +45,7 @@ function news(state, a) {
   return pick(t.news);
 }
 
-function doing(a) {
+export function doing(a) {
   if (a.act === 'shelter') return 'Berteduh, Dek. Hujannya deras sekali.';
   if (a.act === 'rest') return 'Istirahat sebentar. Capek juga ternyata.';
   if (a.act === 'eat') return 'Makan dulu. Perut jangan diajak berdebat.';

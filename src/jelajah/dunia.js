@@ -1,0 +1,562 @@
+// Dunia 3D mode Jelajah: petak 500 m dibangun di sekitar pemain, lalu dibuang saat menjauh.
+// Titik geometri disimpan relatif ke petaknya supaya tetap presisi ratusan km dari titik nol.
+import * as THREE from 'three';
+import { BUILDINGS, PLANTS, DETAILS } from '../world/prefabs.js';
+import { surface } from '../world/shading.js';
+import { toWorld } from '../game/home-rules.js';
+import { groundTexture, asphaltTexture, dirtTexture } from '../world/textures.js';
+import { fbm } from '../core/math.js';
+import { PETAK } from './peta.js';
+import { KELAS, ISI, hash, pilih, kondisi, MULUS, RETAK, RUSAK, TANAH, SEPI, DESA, SEDANG, PADAT, NIAGA } from './aturan.js';
+
+const RADIUS = 2; // petak detail di tiap arah
+const GROUND_STEP = 25;
+const FAR_CELL = 250, FAR_HALF = 36; // medan jauh ±9 km
+
+// Lapisan permukaan yang sama dengan mode cerita: butiran, basah, genangan, dan daun tertiup angin.
+const benda = surface(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }), 'benda');
+const daun = surface(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }), 'daun', { wind: true });
+const tanahMat = surface(new THREE.MeshLambertMaterial({ vertexColors: true, map: groundTexture() }), 'tanah');
+const jalan = (map, look) => surface(new THREE.MeshLambertMaterial({ vertexColors: true, map, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), look);
+const roadMat = jalan(asphaltTexture(), 'aspal');
+const dirtMat = jalan(dirtTexture(), 'jalanTanah');
+const wireMat = new THREE.LineBasicMaterial({ color: 0x23252b });
+export const glowMat = new THREE.MeshBasicMaterial({ color: 0x8fb4c4 });
+
+const cache = new Map();
+const kunci = (set) => (set === BUILDINGS ? 'b:' : set === DETAILS ? 'd:' : 'p:');
+function prefab(set, name) {
+  const key = kunci(set) + name;
+  if (!cache.has(key)) cache.set(key, typeof set[name] === 'function' ? set[name]() : set[name]);
+  return cache.get(key);
+}
+
+// Gedung bertingkat untuk pusat kota: tinggi diatur lewat skala instance (1 unit = 1 lantai).
+function gedung() {
+  const parts = [];
+  const add = (w, h, d, hex, y) => {
+    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+    g.translate(0, y, 0);
+    const c = new THREE.Color(hex), n = g.attributes.position.count, col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    parts.push(g);
+  };
+  add(9, 0.55, 8, 0xd9d4c8, 0.275);
+  add(8.7, 0.45, 7.7, 0x3f6076, 0.775);
+  const merged = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'color']) {
+    const arr = new Float32Array(parts.reduce((n, g) => n + g.attributes[name].array.length, 0));
+    let at = 0;
+    for (const g of parts) (arr.set(g.attributes[name].array, at), (at += g.attributes[name].array.length));
+    merged.setAttribute(name, new THREE.BufferAttribute(arr, 3));
+  }
+  return merged;
+}
+const gedungGeo = gedung();
+
+class Quads {
+  constructor() {
+    this.pos = [];
+    this.col = [];
+    this.c = new THREE.Color();
+  }
+  tri(a, b, c, hex, shade = 1) {
+    this.c.setHex(hex).multiplyScalar(shade);
+    for (const v of [a, b, c]) {
+      this.pos.push(v[0], v[1], v[2]);
+      this.col.push(this.c.r, this.c.g, this.c.b);
+    }
+  }
+  quad(a, b, c, d, hex, shade) {
+    this.tri(a, b, c, hex, shade);
+    this.tri(b, d, c, hex, shade);
+  }
+  mesh(material, skala = 10) {
+    const g = new THREE.BufferGeometry();
+    const uv = new Float32Array((this.pos.length / 3) * 2);
+    for (let i = 0; i < uv.length / 2; i++) (uv[i * 2] = this.pos[i * 3] / skala), (uv[i * 2 + 1] = this.pos[i * 3 + 2] / skala);
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(g, material);
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+}
+
+// Jenis lahan di luar permukiman, tetap sama dalam satu blok 250 m supaya kebun terlihat utuh.
+export function bentang(x, z, elev) {
+  const r = hash(Math.floor(x / 250) + 911, Math.floor(z / 250) - 377);
+  if (elev > 550) return r < 0.45 ? 'kopi' : r < 0.85 ? 'rimba' : 'sayur';
+  if (elev > 200) return r < 0.35 ? 'rimba' : r < 0.55 ? 'karet' : r < 0.75 ? 'kopi' : r < 0.9 ? 'singkong' : 'jagung';
+  if (elev < 60) return r < 0.34 ? 'sawah' : r < 0.52 ? 'sawit' : r < 0.7 ? 'singkong' : r < 0.82 ? 'tebu' : r < 0.92 ? 'jagung' : 'rimba';
+  return r < 0.25 ? 'sawit' : r < 0.45 ? 'karet' : r < 0.62 ? 'singkong' : r < 0.76 ? 'jagung' : r < 0.9 ? 'sawah' : 'rimba';
+}
+
+const TANAH_WARNA = { sawah: 0x7cae3f, sawit: 0x4f7d34, karet: 0x55762f, singkong: 0x6d8f3a, tebu: 0x86a23c, jagung: 0x8a9a3e, kopi: 0x46692f, rimba: 0x2f5f2c, sayur: 0x6f9c45 };
+// tanaman per jenis lahan: [cetakan, jarak tanam (m), peluang]
+const TANAMAN = {
+  sawah: ['padi', 12, 0.8], sawit: ['sawit', 14, 0.9], karet: ['karet', 11, 0.85], singkong: ['singkong', 11, 0.85],
+  tebu: ['tebu', 10, 0.85], jagung: ['jagung', 10, 0.85], kopi: ['kopi', 10, 0.8], rimba: ['rimba', 13, 0.75], sayur: ['semak', 14, 0.6],
+};
+const HALAMAN = ['kelapa', 'mangga', 'pisang', 'bambu', 'semak', 'mangga'];
+
+export class Dunia {
+  constructor(scene, peta) {
+    this.scene = scene;
+    this.peta = peta;
+    this.chunks = new Map();
+    this.queue = [];
+    this.center = null;
+    this.farAt = null;
+    this.blockers = []; // [x, z, r] area bangunan khusus
+    this.warna = new THREE.Color();
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), new THREE.MeshPhongMaterial({ color: 0x1597b8, specular: 0x88ccdd, shininess: 60 }));
+    sea.rotation.x = -Math.PI / 2;
+    sea.position.y = -0.3;
+    scene.add((this.sea = sea));
+  }
+
+  // Tinggi permukaan yang diinjak.
+  // Persis mengikuti segitiga mesh tanah, supaya jalan tidak pernah tenggelam di bawahnya.
+  y(x, z) {
+    const s = GROUND_STEP;
+    const x0 = Math.floor(x / s) * s, z0 = Math.floor(z / s) * s, u = (x - x0) / s, v = (z - z0) / s;
+    const b = this.corner(x0, z0 + s), c = this.corner(x0 + s, z0);
+    if (u + v <= 1) {
+      const a = this.corner(x0, z0);
+      return a + (c - a) * u + (b - a) * v;
+    }
+    const d = this.corner(x0 + s, z0 + s);
+    return d + (b - d) * (1 - u) + (c - d) * (1 - v);
+  }
+
+  corner(x, z) {
+    const h = this.peta.elevation(x, z);
+    return h <= 0 ? h - 0.8 : Math.max(0.6, h);
+  }
+
+  groundColor(x, z, h, padat) {
+    if (h < 1.5) return 0xd7c48c;
+    if (padat >= NIAGA) return 0x9a948a;
+    if (padat === PADAT) return 0x8f8d76;
+    if (padat === SEDANG) return 0x71864a;
+    return TANAH_WARNA[bentang(x, z, h)];
+  }
+
+  // Warna tanah per titik: rumput berbercak seperti mode cerita, dengan tanah merah khas pekarangan.
+  groundTint(x, z, out) {
+    const h = this.peta.elevation(x, z), n = fbm(x * 0.05, z * 0.05);
+    if (h < -1) return out.setHex(0x8f9a78);
+    if (h < 1.5) return out.setHex(n > 0.5 ? 0xe8d49a : 0xdfc98c);
+    const padat = this.peta.densityAt(x, z);
+    if (padat >= NIAGA) return out.setHex(n > 0.5 ? 0xa39c90 : 0x948e83);
+    const rumput = [0x5f9e3c, 0x6dac42, 0x7fb646, 0x569338][Math.max(0, Math.min(3, Math.floor((n - 0.25) * 8)))];
+    if (fbm(x * 0.021 + 31, z * 0.021) > 0.66) return out.setHex(n > 0.5 ? 0xa5623a : 0x96683c);
+    if (padat === PADAT) return out.setHex(0x8f8d76).lerp(this.warna.setHex(rumput), n * 0.35);
+    out.setHex(rumput);
+    return padat === SEPI ? out.lerp(this.warna.setHex(TANAH_WARNA[bentang(x, z, h)]), 0.6) : out;
+  }
+
+  // Hanya benda di sekitar pemain yang menghasilkan bayangan.
+  shadows(x, z) {
+    for (const chunk of this.around(x, z))
+      for (const q of chunk.casters) {
+        const dekat = Math.max(Math.abs(q.x - x), Math.abs(q.z - z)) < PETAK / 2 + 55;
+        if (q.dekat !== dekat) {
+          q.dekat = dekat;
+          for (const m of q.meshes) m.castShadow = dekat;
+        }
+      }
+  }
+
+  buildFar(cx, cz) {
+    if (this.far) {
+      this.scene.remove(this.far);
+      this.far.geometry.dispose();
+    }
+    const ox = Math.round(cx / FAR_CELL) * FAR_CELL, oz = Math.round(cz / FAR_CELL) * FAR_CELL;
+    const q = new Quads();
+    const v = (i, j) => [i * FAR_CELL, this.y(ox + i * FAR_CELL, oz + j * FAR_CELL) - 5, j * FAR_CELL];
+    for (let i = -FAR_HALF; i < FAR_HALF; i++)
+      for (let j = -FAR_HALF; j < FAR_HALF; j++) {
+        const x = ox + (i + 0.5) * FAR_CELL, z = oz + (j + 0.5) * FAR_CELL, h = this.peta.elevation(x, z);
+        q.quad(v(i, j), v(i, j + 1), v(i + 1, j), v(i + 1, j + 1), this.groundColor(x, z, h, this.peta.densityAt(x, z)), 0.9 + hash(i, j) * 0.15);
+      }
+    this.far = q.mesh(tanahMat, 40);
+    this.far.receiveShadow = false;
+    this.far.position.set(ox, 0, oz);
+    this.scene.add(this.far);
+    this.farAt = { x: ox, z: oz };
+  }
+
+  build(i, j) {
+    const peta = this.peta;
+    const ox = i * PETAK, oz = j * PETAK;
+    const group = new THREE.Group();
+    group.position.set(ox, 0, oz);
+    const chunk = { i, j, group, solids: [], holes: [], services: [], houses: [], spots: [], casters: [] };
+    const local = (x, z, lift = 0) => [x - ox, this.y(x, z) + lift, z - oz];
+
+    // Tanah
+    const n = PETAK / GROUND_STEP, W = n + 1;
+    const gpos = new Float32Array(W * W * 3), gcol = new Float32Array(W * W * 3), guv = new Float32Array(W * W * 2), gidx = [];
+    const warna = new THREE.Color();
+    for (let a = 0; a < W; a++)
+      for (let b = 0; b < W; b++) {
+        const x = ox + a * GROUND_STEP, z = oz + b * GROUND_STEP, at = a * W + b;
+        gpos.set(local(x, z), at * 3);
+        this.groundTint(x, z, warna);
+        gcol.set([warna.r, warna.g, warna.b], at * 3);
+        guv.set([(a * GROUND_STEP) / 12.5, (b * GROUND_STEP) / 12.5], at * 2);
+        if (a < n && b < n) gidx.push(at, at + 1, at + W, at + 1, at + W + 1, at + W);
+      }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(gpos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(gcol, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(guv, 2));
+    geo.setIndex(gidx);
+    geo.computeVertexNormals();
+    const ground = new THREE.Mesh(geo, tanahMat);
+    ground.receiveShadow = true;
+    group.add(ground);
+
+    const instances = new Map();
+    const place = (set, name, x, z, yaw, scale = [1, 1, 1]) => {
+      const key = kunci(set) + name;
+      if (!instances.has(key)) instances.set(key, { set, name, list: [] });
+      instances.get(key).list.push({ x, z, y: this.y(x, z), yaw, scale });
+    };
+    const towers = [];
+    const inside = (x, z) => x >= ox && x < ox + PETAK && z >= oz && z < oz + PETAK;
+    // Kisi 25 m berisi ruas di petak ini dan sekitarnya, supaya cek jarak ke jalan cepat.
+    const lanes = new Map();
+    for (let a = -1; a <= 1; a++)
+      for (let b = -1; b <= 1; b++)
+        for (const [id, k] of peta.segments(i + a, j + b)) {
+          const p = peta.roads[id].pts, ax = p[k], az = p[k + 1], bx = p[k + 2], bz = p[k + 3];
+          const seg = [ax, az, bx - ax, bz - az, KELAS[peta.roads[id].cls].half];
+          const x0 = Math.max(ox - 50, Math.min(ax, bx) - 18), x1 = Math.min(ox + PETAK + 50, Math.max(ax, bx) + 18);
+          const z0 = Math.max(oz - 50, Math.min(az, bz) - 18), z1 = Math.min(oz + PETAK + 50, Math.max(az, bz) + 18);
+          for (let gx = Math.floor(x0 / 25); gx <= Math.floor(x1 / 25); gx++)
+            for (let gz = Math.floor(z0 / 25); gz <= Math.floor(z1 / 25); gz++) {
+              const key = gx * 100000 + gz;
+              if (!lanes.has(key)) lanes.set(key, new Set());
+              lanes.get(key).add(seg);
+            }
+        }
+    // Jalan terdekat (jarak dari tepi aspal), hanya yang dalam ±18 m.
+    const roadside = (x, z) => {
+      let best = null;
+      for (const [ax, az, dx, dz, half] of lanes.get(Math.floor(x / 25) * 100000 + Math.floor(z / 25)) || []) {
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+        const px = ax + dx * t, pz = az + dz * t, gap = Math.hypot(x - px, z - pz) - half;
+        if (!best || gap < best.gap) best = { gap, x: px, z: pz, yaw: Math.atan2(dx, dz) };
+      }
+      return best;
+    };
+    const clearOfRoads = (x, z, gap) => (roadside(x, z)?.gap ?? Infinity) >= gap;
+    const free = (x, z, r) => !chunk.solids.some((s) => Math.hypot(s.x - x, s.z - z) < s.r + r)
+      && !this.blockers.some(([bx, bz, br]) => Math.hypot(bx - x, bz - z) < br + r);
+
+    // Tempat orang berkumpul di tepi jalan, tidak saling bertumpuk.
+    const spotAt = (type, sx, sz, yaw) => {
+      if (clearOfRoads(sx, sz, 1.2) && !chunk.spots.some((o) => Math.hypot(o.x - sx, o.z - sz) < 4.5)) chunk.spots.push({ type, x: sx, z: sz, yaw });
+    };
+
+    // Jalan: pita per potongan 10 m, lalu bangunan dan tiang di tepinya.
+    const road = new Quads(), tanah = new Quads();
+    for (const [id, k, run] of peta.segments(i, j)) {
+      const r = peta.roads[id], p = r.pts, spec = KELAS[r.cls];
+      const ax = p[k], az = p[k + 1], bx = p[k + 2], bz = p[k + 3];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 0.5) continue;
+      const dx = (bx - ax) / len, dz = (bz - az) / len;
+      const half = spec.half, lift = 0.16 + (7 - r.cls) * 0.012;
+      const at = (s, off, up = lift) => local(ax + dx * s + dz * off, az + dz * s - dx * off, up);
+      const pieces = Math.ceil(len / 6);
+      for (let s = 0; s < pieces; s++) {
+        const s0 = (len * s) / pieces, s1 = (len * (s + 1)) / pieces, mid = (s0 + s1) / 2;
+        if (!inside(ax + dx * mid, az + dz * mid)) continue;
+        const along = run + mid;
+        const state = kondisi(id, along, r.cls, r.unpaved);
+        const strip = (l, rr, hex, shade = 1, up = lift, ke = state === TANAH ? tanah : road) => ke.quad(at(s0 - 0.3, l, up), at(s0 - 0.3, rr, up), at(s1 + 0.3, l, up), at(s1 + 0.3, rr, up), hex, shade);
+        const shade = 0.94 + hash(id, Math.floor(along / 10)) * 0.12;
+        const base = state === TANAH ? 0x9b5b35 : state === RUSAK ? 0x6a625a : state === RETAK ? 0x53514f : r.cls >= 6 ? 0x8d8a83 : 0x3f4249;
+        strip(-half, half, base, shade);
+        if (r.cls <= 5) {
+          const verge = r.cls <= 3 ? 1.1 : 0.6;
+          strip(-half - verge, -half, 0xa8653c, shade, lift - 0.03, tanah);
+          strip(half, half + verge, 0xa8653c, shade, lift - 0.03, tanah);
+        }
+        if (state === TANAH) {
+          for (const o of [-half * 0.45, half * 0.45]) strip(o - 0.25, o + 0.25, 0x6f3c22, 1, lift + 0.012);
+        } else if (state <= RETAK) {
+          const faded = state === RETAK ? 0.72 : 1;
+          if (r.cls <= 1) {
+            strip(-0.2, -0.08, 0xf2cf5c, faded, lift + 0.014);
+            strip(0.08, 0.2, 0xf2cf5c, faded, lift + 0.014);
+          } else if (r.cls <= 3 && s % 2 === 0) strip(-0.07, 0.07, 0xe8e4d4, faded, lift + 0.014);
+          if (r.cls <= 3) for (const side of [-1, 1]) strip(side * (half - 0.2) - 0.06, side * (half - 0.2) + 0.06, 0xe8e4d4, faded, lift + 0.014);
+        }
+        if (state === RETAK && hash(id, s + k) < 0.25) strip(-half * 0.8, -half * 0.1, 0x2c2c2e, 1, lift + 0.016); // tambalan
+        if (state === RUSAK || (state === TANAH && hash(id, k + s) < 0.35)) {
+          const count = state === RUSAK ? 1 + Math.floor(hash(id + 5, k * 31 + s) * 2.4) : 1;
+          for (let h = 0; h < count; h++) {
+            const seed = id * 131 + k * 17 + s * 7 + h;
+            const off = (hash(seed, 1) - 0.5) * 2 * Math.max(0.2, half - 0.7), where = s0 + hash(seed, 2) * (s1 - s0);
+            // Kebanyakan lubang kecil; hanya yang besar (jelas terlihat) yang merusak motor.
+            const radius = Math.min(half * 0.55, 0.3 + hash(seed, 3) ** 2 * 0.75);
+            const wet = hash(seed, 4) < 0.3;
+            const ring = (scale, hex, up) => {
+              const pts = [];
+              for (let e = 0; e < 8; e++) {
+                const ang = (e / 8) * Math.PI * 2, rr = radius * scale * (0.7 + hash(seed, 10 + e) * 0.5);
+                pts.push(at(where + Math.cos(ang) * rr * 1.3, off + Math.sin(ang) * rr, up));
+              }
+              const centre = at(where, off, up);
+              for (let e = 0; e < 8; e++) road.tri(centre, pts[(e + 1) % 8], pts[e], hex);
+            };
+            ring(1.35, 0x8a7a66, lift + 0.018); // kerikil lepas di bibir lubang
+            ring(1, wet ? 0x5a4a38 : 0x34291f, lift + 0.024);
+            if (radius > 0.75) chunk.holes.push({ x: ax + dx * where + dz * off, z: az + dz * where - dx * off, r: radius });
+          }
+        }
+      }
+      // Sambungan di titik awal supaya tikungan tidak berlubang.
+      if (inside(ax, az)) {
+        const c = local(ax, az, lift - 0.004);
+        const state = kondisi(id, run, r.cls, r.unpaved);
+        const hex = state === TANAH ? 0x9b5b35 : state === RUSAK ? 0x6a625a : state === RETAK ? 0x53514f : r.cls >= 6 ? 0x8d8a83 : 0x3f4249;
+        const sasaran = state === TANAH ? tanah : road;
+        for (let e = 0; e < 10; e++) {
+          const point = (m) => local(ax + Math.cos((m / 10) * Math.PI * 2) * half, az + Math.sin((m / 10) * Math.PI * 2) * half, lift - 0.004);
+          sasaran.tri(c, point(e + 1), point(e), hex);
+        }
+      }
+    }
+    if (road.pos.length) group.add(road.mesh(roadMat, 9));
+    if (tanah.pos.length) group.add(tanah.mesh(dirtMat, 9));
+    const kabel = [];
+
+    // Bangunan di tepi jalan: jalan besar diisi dulu supaya mukanya menghadap jalan utama.
+    const segs = [...peta.segments(i, j)].sort((a, b) => peta.roads[a[0]].cls - peta.roads[b[0]].cls);
+    for (const [id, k, run] of segs) {
+      const r = peta.roads[id], p = r.pts, spec = KELAS[r.cls];
+      if (r.cls === 0 || r.cls === 7) continue;
+      const ax = p[k], az = p[k + 1], len = Math.hypot(p[k + 2] - ax, p[k + 3] - az);
+      if (len < 0.5) continue;
+      const dx = (p[k + 2] - ax) / len, dz = (p[k + 3] - az) / len;
+      const addSpot = (type, x, z, side, yaw) => {
+        const depan = side * (spec.half + 1.7);
+        spotAt(type, x + dz * depan, z - dx * depan, yaw);
+      };
+      const perabot = (x, z, side, half, yaw, r) => {
+        const nama = r < 0.22 ? 'pagarBambu' : r < 0.42 ? 'pagarTembok' : r < 0.52 ? 'potBunga' : r < 0.6 ? 'jemuran' : r < 0.65 ? 'bendera' : r < 0.72 ? 'motorParkir' : r < 0.76 ? 'toren' : r < 0.79 ? 'kandangAyam' : r < 0.82 ? 'umbul' : null;
+        if (!nama) return;
+        // Jemuran, toren, dan kandang diletakkan di samping rumah; pagar menempel di tepi jalan.
+        const samping = nama === 'jemuran' || nama === 'toren' || nama === 'kandangAyam';
+        const off = side * (half + (samping ? 4.5 : 1.7)), geser = samping ? 4.2 : 0;
+        const px = x + dz * off + dx * geser, pz = z - dx * off + dz * geser;
+        if (clearOfRoads(px, pz, 1.1) && this.peta.elevation(px, pz) >= 1.5) place(DETAILS, nama, px, pz, yaw);
+      };
+      // Titik tanam mengikuti jarak sepanjang ruas, jadi tidak bergantung pada pecahan segmen.
+      for (let along = Math.ceil(run / 5.5) * 5.5; along < run + len; along += 5.5) {
+        const s = along - run, x = ax + dx * s, z = az + dz * s;
+        if (!inside(x, z)) continue;
+        const step = Math.round(along / 5.5);
+        for (const side of [-1, 1]) {
+          const padat = peta.densityAt(x, z), fill = ISI[padat];
+          const every = Math.max(2, Math.round((r.cls === 6 ? fill.jeda * 0.85 : fill.jeda) / 5.5));
+          if ((step + (side > 0 ? 1 : 0)) % every || hash(id, step * 2 + side) > fill.peluang) continue;
+          let type = pilih(fill.jenis, hash(id + 71, step * 2 + side));
+          if (r.cls === 6 && (type === 'ruko' || type === 'bengkel' || type === 'pabrik')) type = 'tembok1';
+          const special = hash(id + 13, step * 2 + side);
+          if (r.cls <= 5 && padat >= DESA) {
+            if (special < 0.012) type = 'masjid';
+            else if (special < 0.018) type = 'sekolah';
+            else if (special < 0.024 && r.cls <= 3) type = 'spbu';
+          }
+          const tall = (padat === NIAGA || (padat === PADAT && r.cls <= 2)) && hash(id + 29, step * 2 + side) < 0.16 && Math.hypot(x, z) < 6000;
+          const big = type === 'sekolah' || type === 'spbu' || type === 'pabrik';
+          const size = r.cls === 6 ? 0.62 : 1;
+          const radius = (big ? 9 : type === 'masjid' ? 7 : 4.4) * size;
+          const off = side * (spec.half + radius + (r.cls === 6 ? 0.9 : 2.4));
+          const bxp = x + dz * off, bzp = z - dx * off;
+          if (this.peta.elevation(bxp, bzp) < 1.5 || !free(bxp, bzp, radius * 0.92) || !clearOfRoads(bxp, bzp, radius * 0.72)) continue;
+          const yaw = Math.atan2(x - bxp, z - bzp);
+          const spbu = type === 'spbu' && !tall;
+          chunk.solids.push({ x: bxp, z: bzp, r: radius * 0.85, lewat: spbu });
+          if (tall) towers.push({ x: bxp, z: bzp, y: this.y(bxp, bzp), yaw, floors: 3 + Math.floor(hash(id + 31, step) * 6) });
+          else {
+            place(BUILDINGS, type, bxp, bzp, yaw, [size, size, size]);
+            // Tempat orang berkumpul: sedikit di depan bangunan, menghadap jalan.
+            const rumah = /^(tembok|panggung|bali)/.test(type);
+            if (['warung', 'ruko', 'bengkel', 'sekolah', 'masjid'].includes(type)) addSpot(type, x, z, side, yaw);
+            else if (rumah && padat >= DESA && hash(id + 53, step * 2 + side) < (padat === DESA ? 0.55 : 0.35)) addSpot('teras', x, z, side, yaw);
+            else if (rumah && r.cls <= 5) perabot(x, z, side, spec.half, yaw, hash(id + 59, step * 2 + side));
+            const bangunan = { x: bxp, z: bzp, rot: yaw, y: this.y(bxp, bzp), skala: size };
+            if (rumah) chunk.houses.push({ ...bangunan, type });
+            if (spbu) for (const [lx, lz, r2] of prefab(BUILDINGS, 'spbu').solids) {
+              const p = toWorld(bangunan, lx * size, lz * size);
+              chunk.solids.push({ x: p.x, z: p.z, r: r2 * size });
+            }
+            const usaha = type === 'ruko' ? 'toko' : ['spbu', 'warung', 'bengkel'].includes(type) ? type : null;
+            if (usaha) chunk.services.push({ type: usaha, bangunan, x: x + dz * side * spec.half, z: z - dx * side * spec.half });
+          }
+        }
+        // Lapak kaki lima di jalan kota yang ramai.
+        if (r.cls >= 1 && r.cls <= 5 && step % 4 === 2) {
+          const padat = peta.densityAt(x, z), peluang = padat === NIAGA ? 0.6 : padat === PADAT ? 0.35 : r.cls <= 3 ? (padat === SEDANG ? 0.2 : padat === DESA ? 0.1 : 0) : 0;
+          if (peluang && hash(id + 97, step) < peluang) {
+            const side = hash(id + 98, step) < 0.5 ? -1 : 1, off = side * (spec.half + 1.9);
+            const lx = x + dz * off, lz = z - dx * off;
+            if (peta.elevation(lx, lz) >= 1.5) spotAt('lapak', lx, lz, Math.atan2(x - lx, z - lz));
+          }
+        }
+        // Rumput tinggi di bahu jalan luar kota, patok kilometer, dan rambu.
+        if (r.cls >= 1 && peta.densityAt(x, z) <= SEDANG) {
+          for (const side of [-1, 1]) {
+            const acak = hash(id + 61 + side, step);
+            if (acak > 0.45) continue;
+            const off = side * (spec.half + 1.4 + acak * 7), gx = x + dz * off, gz = z - dx * off;
+            if (clearOfRoads(gx, gz, 0.9) && this.peta.elevation(gx, gz) >= 1.5) place(PLANTS, 'rumput', gx, gz, acak * 31, [0.8 + acak, 0.8 + acak, 0.8 + acak]);
+          }
+          if (r.cls <= 3 && step % 18 === 5) {
+            const off = spec.half + 1.2, px = x + dz * off, pz = z - dx * off;
+            if (clearOfRoads(px, pz, 0.6)) place(DETAILS, hash(id, step + 3) < 0.75 ? 'patok' : 'rambu', px, pz, Math.atan2(-dx, -dz));
+          }
+        }
+        // Tiang listrik satu sisi.
+        if (r.cls <= 5 && step % 8 === 0 && peta.densityAt(x, z) >= DESA) {
+          const off = spec.half + 1.5, px = x + dz * off, pz = z - dx * off;
+          if (clearOfRoads(px, pz, 0.8)) {
+            place(BUILDINGS, step % 16 === 0 ? 'lampu' : 'tiang', px, pz, Math.atan2(-dz, dx));
+            // Kabel ke tiang berikutnya (8 titik tanam = 44 m), mengendur di tengah.
+            if (along + 44 < run + len && peta.densityAt(x + dx * 44, z + dz * 44) >= DESA) {
+              const a0 = local(px, pz, 9.6), a2 = local(px + dx * 44, pz + dz * 44, 9.6);
+              const a1 = [(a0[0] + a2[0]) / 2, (a0[1] + a2[1]) / 2 - 0.7, (a0[2] + a2[2]) / 2];
+              kabel.push(...a0, ...a1, ...a1, ...a2);
+            }
+          }
+        }
+      }
+    }
+
+    // Rumah di belakang deretan depan: hanya di permukiman, supaya kota terasa sepadat aslinya.
+    const ISI_DALAM = { [SEDANG]: 0.5, [PADAT]: 0.92, [NIAGA]: 0.7 };
+    for (let a = 0; a < 42; a++)
+      for (let b = 0; b < 42; b++) {
+        const seed = (i * 42 + a) * 7919 + j * 42 + b;
+        const x = ox + a * 12 + 6 + (hash(seed, 1) - 0.5) * 3, z = oz + b * 12 + 6 + (hash(seed, 2) - 0.5) * 3;
+        const padat = peta.densityAt(x, z);
+        if (!ISI_DALAM[padat] || hash(seed, 3) > ISI_DALAM[padat] || peta.elevation(x, z) < 1.5) continue;
+        const near = roadside(x, z);
+        // Hanya dekat jalan atau gang, tidak di tengah lahan kosong yang luas.
+        if (padat === SEDANG && !near) continue;
+        if (!free(x, z, 3.4) || (near && near.gap < 3.4)) continue;
+        const yaw = near ? Math.atan2(near.x - x, near.z - z) : Math.floor(hash(seed, 4) * 4) * (Math.PI / 2);
+        const type = pilih([['tembok1', 0.34], ['tembok2', 0.33], ['tembok3', 0.3], ['warung', 0.03]], hash(seed, 5));
+        const size = 0.62 + hash(seed, 6) * 0.16;
+        chunk.solids.push({ x, z, r: 4.2 * size });
+        place(BUILDINGS, type, x, z, yaw, [size, size, size]);
+        const belakang = { x, z, rot: yaw, y: this.y(x, z), skala: size };
+        if (type === 'warung') chunk.services.push({ type, bangunan: belakang, x, z });
+        else chunk.houses.push({ ...belakang, type });
+      }
+
+    // Tanaman: pekarangan di permukiman, kebun utuh di luar kota.
+    for (let a = 0; a < 50; a++)
+      for (let b = 0; b < 50; b++) {
+        const x = ox + a * 10 + 5, z = oz + b * 10 + 5, h = peta.elevation(x, z);
+        if (h < 1.5) continue;
+        const padat = peta.densityAt(x, z);
+        const seed = Math.round(x) * 3 + Math.round(z) * 7919;
+        let name = null;
+        if (padat === SEPI) {
+          const [plant, spacing, chance] = TANAMAN[bentang(x, z, h)];
+          if ((a * 10) % spacing < 10 && (b * 10) % spacing < 10 && hash(seed, 1) < chance * 0.62) name = plant;
+        } else if (padat <= SEDANG && hash(seed, 2) < (padat === DESA ? 0.13 : 0.08)) name = HALAMAN[Math.floor(hash(seed, 3) * HALAMAN.length)];
+        else if (hash(seed, 2) < 0.015) name = 'mangga';
+        if (!name) continue;
+        const jx = x + (hash(seed, 4) - 0.5) * 6, jz = z + (hash(seed, 5) - 0.5) * 6;
+        if (!clearOfRoads(jx, jz, 3) || !free(jx, jz, 1.5)) continue;
+        const s = 0.8 + hash(seed, 6) * 0.45;
+        place(PLANTS, name, jx, jz, hash(seed, 7) * 6.28, [s, s, s]);
+      }
+
+    const m = new THREE.Matrix4(), quat = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3();
+    // Hanya petak di sekitar pemain yang menghasilkan bayangan.
+    const bayangan = { x: ox + PETAK / 2, z: oz + PETAK / 2, meshes: [], dekat: false };
+    chunk.casters = [bayangan];
+    const addInstances = (geo, material, list, scaleOf) => {
+      const mesh = new THREE.InstancedMesh(geo, material, list.length);
+      list.forEach((it, n2) => {
+        const s = scaleOf(it);
+        mesh.setMatrixAt(n2, m.compose(pos.set(it.x - ox, it.y, it.z - oz), quat.setFromAxisAngle(up, it.yaw), scl.set(...s)));
+      });
+      mesh.computeBoundingSphere();
+      mesh.receiveShadow = material !== glowMat;
+      group.add(mesh);
+      return mesh;
+    };
+    // Rumput dan tanaman rendah tidak perlu bayangan.
+    const RENDAH = new Set(['rumput', 'padi', 'semak', 'batu', 'patok']);
+    for (const { set, name, list } of instances.values()) {
+      const made = prefab(set, name);
+      const geo = made.body || made.geometry || made;
+      const mesh = addInstances(geo, set === PLANTS && name !== 'batu' ? daun : benda, list, (it) => it.scale);
+      if (!RENDAH.has(name)) bayangan.meshes.push(mesh);
+      if (made.glow) addInstances(made.glow, glowMat, list, (it) => it.scale);
+    }
+    if (towers.length) addInstances(gedungGeo, benda, towers.map((t) => ({ ...t })), (t) => [1, t.floors * 3.2, 1]);
+    if (kabel.length) {
+      const garis = new THREE.BufferGeometry();
+      garis.setAttribute('position', new THREE.Float32BufferAttribute(kabel, 3));
+      group.add(new THREE.LineSegments(garis, wireMat));
+    }
+
+    this.scene.add(group);
+    this.chunks.set(`${i},${j}`, chunk);
+  }
+
+  update(x, z, budget = 1) {
+    const ci = Math.floor(x / PETAK), cj = Math.floor(z / PETAK);
+    if (!this.farAt || Math.hypot(this.farAt.x - x, this.farAt.z - z) > 2000) this.buildFar(x, z);
+    if (this.center !== `${ci},${cj}`) {
+      this.center = `${ci},${cj}`;
+      this.queue = [];
+      for (let a = -RADIUS; a <= RADIUS; a++)
+        for (let b = -RADIUS; b <= RADIUS; b++)
+          if (!this.chunks.has(`${ci + a},${cj + b}`)) this.queue.push([ci + a, cj + b, a * a + b * b]);
+      this.queue.sort((p, q) => p[2] - q[2]);
+      for (const [key, chunk] of this.chunks)
+        if (Math.max(Math.abs(chunk.i - ci), Math.abs(chunk.j - cj)) > RADIUS + 1) {
+          this.scene.remove(chunk.group);
+          chunk.group.traverse((o) => {
+            if (o.isInstancedMesh) o.dispose();
+            else if (o.isMesh || o.isLineSegments) o.geometry.dispose();
+          });
+          this.chunks.delete(key);
+        }
+    }
+    for (let n = 0; n < budget && this.queue.length; n++) {
+      const [i, j] = this.queue.shift();
+      this.build(i, j);
+    }
+    this.sea.position.x = x;
+    this.sea.position.z = z;
+  }
+
+  around(x, z) {
+    const out = [], ci = Math.floor(x / PETAK), cj = Math.floor(z / PETAK);
+    for (let a = -1; a <= 1; a++)
+      for (let b = -1; b <= 1; b++) {
+        const c = this.chunks.get(`${ci + a},${cj + b}`);
+        if (c) out.push(c);
+      }
+    return out;
+  }
+}

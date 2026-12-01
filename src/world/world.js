@@ -138,7 +138,7 @@ export class World {
     // Ikon utama Bandar Lampung & Menara Siger Bakauheni
     this.add(L.tuguGajah(), ...safeNear(place('balam'), 28, 22, 16), { collide: [[0, 0, 11.4]], clear: 17 });
     this.add(L.nuwoSesat(), ...safeNear(place('balam'), -14, -24, 12), { collide: circles([[-5.2, 0], [0, 0], [5.2, 0]], 3.8), clear: 15 });
-    this.add(L.menaraSiger(), ...at('siger', 0, -16), { collide: circles([[-12, -5], [-12, 5], [-4, -5], [-4, 5], [4, -5], [4, 5], [12, -5], [12, 5]], 6), clear: 28 });
+    this.add(L.menaraSiger(), ...at('siger', 0, -16), { collide: circles([[-18, -4], [-18, 4], [-12, -5], [-12, 5], [-4, -5], [-4, 5], [4, -5], [4, 5], [12, -5], [12, 5], [18, -4], [18, 4]], 6), clear: 30 });
     this.add(L.halamanParkir(), ...at('siger', -1, 4.5), { clear: 14 });
     this.gateOnRoad('MENARA SIGER · SELAMAT DATANG', { x: place('siger').x + 42, z: place('siger').z + 20 }, 0);
     this.add(L.mercusuar('MERCUSUAR BAKAUHENI'), ...safeNear(place('siger'), 96, 70, 9), { collide: [[0, 0, 3.4]], clear: 10 });

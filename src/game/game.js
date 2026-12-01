@@ -9,6 +9,7 @@ import { buildGraph, findRoute, departure, routeText } from '../world/route.js';
 import { pointOf, journeyById, journeyTarget, advanceJourney, reached, DISCLAIMER } from './journeys.js';
 import { QUESTS, INTRO, FINALE, TAMONG_HINTS, PANTUN, SHOP_ITEMS, WARUNG_GOSSIP, PARKING_LINES, NOT_YET, RESUME_ASK, ALL_DONE, AFTER_END } from './content.js';
 import * as T from './talk.js';
+import { converse, riddle } from './converse.js';
 import { MINIGAMES } from '../ui/minigames.js';
 import { h } from '../ui/ui.js';
 import { Splashes } from '../world/potholes.js';
@@ -19,7 +20,6 @@ import { Crew } from './crew.js';
 import { Homes } from './homes.js';
 import { chatAgent, greetingFor, rapportOf } from './folk.js';
 import { STALLS } from './local-rules.js';
-import { ASK } from './talk-npc.js';
 import { priced } from './street-rules.js';
 import { placeProfile, ZONE_FACTS } from '../data/lampung-kb.js';
 import { statBudget, hatDefaultHex, normalizeCharacter } from './character.js';
@@ -285,53 +285,21 @@ export class Game {
   }
 
   // ---------- Ngobrol ----------
-  async converse({ name, as = name, greet, answers, model, extra = [] }) {
-    this.partner = model;
-    const opts = { as };
-    let first = true;
-    for (;;) {
-      const options = [
-        ...extra,
-        { label: T.TOPIC_ASK.daerah, value: 'daerah' },
-        { label: T.TOPIC_ASK.jalan, value: 'jalan' },
-        answers.pribadi && { label: answers.pribadi()[0], value: 'pribadi' },
-        { label: T.RIDDLE_ASK, value: 'tebak' },
-        { label: T.BYE_ME, value: 'pamit' },
-      ].filter(Boolean);
-      const pick = await this.ui.choice(name, greet, options, { ...opts, silent: !first });
-      first = false;
-      if (pick === null) return;
-      if (pick === 'pamit') {
-        const bye = T.BYE[Math.floor(Math.random() * T.BYE.length)];
-        return this.ui.dialog([[T.ME, T.BYE_ME], [name, bye, as]]);
-      }
-      if (pick === 'tebak') await this.riddle(name, as);
-      else if (pick === 'pribadi') {
-        const [ask, reply] = answers.pribadi();
-        await this.ui.dialog([[T.ME, ask], [name, reply, as]]);
-      } else if (answers[pick]) await this.ui.dialog([[T.ME, ASK[pick] || T.TOPIC_ASK[pick]], [name, answers[pick](), as]]);
-      else return pick;
-    }
+  converse(opts) {
+    this.partner = opts.model;
+    return converse({ ui: this.ui, tebak: (name, as) => this.riddle(name, as) }, opts);
   }
 
-  async riddle(name, as) {
-    const i = (this.state.riddleAt || 0) % T.RIDDLES.length;
-    const r = T.RIDDLES[i];
-    await this.ui.dialog([[T.ME, T.RIDDLE_ASK], [name, r.ask, as]]);
-    const pick = await this.ui.choice(name, r.ask, r.options.map((label, value) => ({ label, value })), { as, silent: true });
-    if (pick === null) return;
-    this.state.riddleAt = i + 1;
-    const right = pick === r.answer;
-    const solved = (this.state.solved ||= []);
-    if (right && !solved.includes(i)) {
-      solved.push(i);
-      const prize = Math.round((2000 * (this.player.mods?.rewardMul ?? 1)) / 100) * 100;
-      this.state.money += prize;
-      this.audio.play('coin');
-      this.ui.toast(`Tebakan benar: +${rupiah(prize)}`, 'good');
-    }
-    this.persist();
-    await this.ui.dialog([[name, right ? T.RIDDLE_RIGHT : T.RIDDLE_WRONG, as], [name, r.punch, as]]);
+  riddle(name, as) {
+    return riddle({
+      ui: this.ui, state: this.state, simpan: () => this.persist(),
+      menang: (hadiah) => {
+        const prize = Math.round((hadiah * (this.player.mods?.rewardMul ?? 1)) / 100) * 100;
+        this.state.money += prize;
+        this.audio.play('coin');
+        this.ui.toast(`Tebakan benar: +${rupiah(prize)}`, 'good');
+      },
+    }, name, as);
   }
 
   chatNpc(npc) {

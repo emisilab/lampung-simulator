@@ -96,10 +96,11 @@ export class Weather {
   }
 
   // Dipanggil setiap frame sesudah sky.update.
-  update(dt, { camera, player, hour, scene, baseFog, onThunder, running = true }) {
+  // local: { climate, hills } untuk peta yang tidak memakai tempat mode cerita (mode Jelajah).
+  update(dt, { camera, player, hour, scene, baseFog, onThunder, running = true, local = null }) {
     this.time += dt;
     const cfg = seasonConfig(this.season);
-    this.climate = nearestClimateProfile(player.pos.x, player.pos.z, PLACES);
+    this.climate = local ? local.climate : nearestClimateProfile(player.pos.x, player.pos.z, PLACES);
     if (this.mode !== 'otomatis') this.kind = this.mode;
     else if (running && (this.timer -= dt) <= 0) {
       this.set(nextWeatherKind(this.kind, this.season, this.climate, Math.random()));
@@ -112,8 +113,8 @@ export class Weather {
     if (this.wet < sky.wet) this.wet = Math.min(sky.wet, this.wet + dt / wetSecs);
     else this.wet = Math.max(sky.wet, this.wet - dt / cfg.drySeconds);
 
-    const liwa = place('liwa');
-    const nearHills = clamp(1 - (Math.hypot(player.pos.x - liwa.x, player.pos.z - liwa.z) - 220) / 260, 0, 1);
+    const liwa = local ? null : place('liwa');
+    const nearHills = local ? local.hills : clamp(1 - (Math.hypot(player.pos.x - liwa.x, player.pos.z - liwa.z) - 220) / 260, 0, 1);
     const morning = hour >= 4.5 && hour < 9.5 ? Math.min(1, (hour - 4.5) / 0.8, (9.5 - hour) / 1.5) : 0;
     const localMist = Math.max(nearHills, (this.climate?.mistFactor || 0) * 0.25) * morning * cfg.mistBoost;
     this.mist = damp(this.mist, clamp(Math.max(sky.mist, this.mode === 'otomatis' ? localMist : 0), 0, 0.95), 1.2, dt);
