@@ -13,7 +13,7 @@
     "windows": [
       { "label": "main", "title": "Lampung Simulator", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 600, "center": true }
     ],
-    "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost" }
+    "security": { "csp": "default-src 'self'; img-src 'self' data: https://i.ytimg.com; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.youtube.com https://s.ytimg.com; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; media-src 'self' https: http: blob:; connect-src 'self' ipc: http://ipc.localhost https:" }
   },
   "bundle": {
     "active": true,

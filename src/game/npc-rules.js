@@ -149,10 +149,10 @@ export function activityFor(archId, hour) {
   return kind;
 }
 
-// Kegiatan sebenarnya setelah memperhitungkan hujan dan peran jaga.
+// Kegiatan sebenarnya setelah memperhitungkan hujan (gerimis maupun deras) dan peran jaga.
 export function effectiveActivity(archId, hour, rain = 0) {
   const kind = activityFor(archId, hour);
-  if (rain > 0.45 && OUTDOOR.has(kind) && !COVERED.has(archId)) return 'shelter';
+  if (rain >= 0.28 && OUTDOOR.has(kind) && !COVERED.has(archId)) return 'shelter';
   return kind;
 }
 

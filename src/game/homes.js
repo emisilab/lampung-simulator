@@ -566,13 +566,19 @@ export class Homes {
     const showP = R.warungOpen(this.hour);
     p.mesh.visible = showP;
     if (showP) {
-      if (!p.placed) { this.place(p, this.pos(site, R.STORY_SHOP.patron[0], R.STORY_SHOP.patron[1]), site.it.rot + 0.6); p.placed = true; }
+      const wantSpot = this.rain >= 0.25 ? [-1.55, 2.05] : R.STORY_SHOP.patron;
+      const rainSig = this.rain >= 0.25 ? 1 : 0;
+      if (!p.placed || p.rainSig !== rainSig) {
+        this.place(p, this.pos(site, wantSpot[0], wantSpot[1]), site.it.rot + 0.6);
+        p.placed = true;
+        p.rainSig = rainSig;
+      }
       const dp = dist(p.mesh.position, pl.pos);
       this.idle(p, dt, dp < 6 ? this.faceYaw(p, pl.pos) : site.it.rot + 0.6);
       p.say -= dt;
       if (near && dp < 14 && p.say <= 0 && !p.bubble) {
         p.say = 30 + Math.random() * 20;
-        this.speak(p, pick(H.PATRON_IDLE), 2.8);
+        this.speak(p, this.rain >= 0.25 ? 'Hujan, Bang! Neduh sini dulu sambil ngopi.' : pick(H.PATRON_IDLE), 2.8);
       }
     }
   }
@@ -611,7 +617,8 @@ export class Homes {
       this.idle(c, dt, d < 5 ? this.faceYaw(c, pl.pos) : site.it.rot + (c.slot === 0 ? 0 : Math.PI));
       this.shade(c, false);
       if (c.sitting) c.mesh.userData.arms[1].rotation.x = -1.15 - Math.max(0, Math.sin(this.time * 0.8 + c.slot)) * 0.6; // menyeruput kopi
-      if ((!want || c.t <= 0) && !c.talking) { c.phase = 'leave'; c.sitting = false; c.fixed = false; this.crowd.clearBubble(c); }
+      // Saat hujan deras, pelanggan ikut berteduh di warung sampai hujan reda.
+      if ((!want || c.t <= 0) && !c.talking && this.rain < 0.35) { c.phase = 'leave'; c.sitting = false; c.fixed = false; this.crowd.clearBubble(c); }
     } else if (c.phase === 'leave') {
       if (this.walk(c, gate, dt)) { c.phase = 'away'; c.t = 12 + Math.random() * 30; c.mesh.visible = false; }
       animatePerson(c.mesh, dt, c.speed);

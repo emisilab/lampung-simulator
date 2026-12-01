@@ -15,6 +15,7 @@ import {
   hajatanAudioAt,
   planHajatanSpots,
 } from './hajatan-rules.js';
+import { isRaining } from './shelter-rules.js';
 
 const BUILD_DIST = 260;
 const DRAW_DIST = 220;
@@ -442,16 +443,16 @@ export class Hajatan {
           !musicNow && h('button', {
             type: 'button',
             onclick: () => {
-              g.state.settings.rideMusic = 'remix_lampung';
-              if (!g.state.settings.music) g.state.settings.music = true;
-              g.audio.setMusic(true);
-              g.audio.setRideMusic('remix_lampung');
+              g.setRideMusic('remix_lampung');
+              g.audio.online?.kickAll();
               g.audio.play('ok');
-              g.persist();
-              g.ui.toast('Sip! Musik kendaraan disetel ke Remix Lampung.', 'good');
               render();
             },
           }, 'Setel Remix Lampung sebagai musik kendaraan'),
+          isRaining(g.player.rain) && h('button', {
+            type: 'button',
+            onclick: () => g.waitForRainClear(),
+          }, 'Berteduh di tenda sampai hujan reda (+30 menit)'),
         ),
       );
       g.ui.open(g.ui.panel(v.theme.title, body), {
@@ -516,7 +517,7 @@ export class Hajatan {
       const relAngle = Math.asin(clamp(rightDot, -1, 1));
       const { level, pan } = hajatanAudioAt(best.dist, relAngle, true);
       const boost = best.venue.boostTimer > 0 ? 1 : 0;
-      g.audio.setHajatan(level, pan, boost);
+      g.audio.setHajatan(level, pan, boost, best.venue.seed);
       this.nearest = { venue: best.venue, dist: best.dist, level, active: true };
 
       // Getaran halus bass Sound Horeg saat sangat dekat & mode boost aktif.
