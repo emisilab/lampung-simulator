@@ -396,6 +396,37 @@ body:has(#modal .dialog) #toasts { bottom: auto; top: 190px; }
 .hajatan-item button { font-size: 11.5px; padding: 5px 8px; flex-shrink: 0; }
 .hajatan-card { display: flex; flex-direction: column; gap: 10px; }
 .hajatan-sub { font-weight: 800; color: var(--merah); font-size: 14px; }
+.music-head-info { flex: 1; min-width: 220px; }
+.music-head-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.music-head-btns button { font-size: 12.5px; padding: 6px 10px; }
+.music-status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 3px 0 2px; }
+.music-badge { display: inline-block; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: rgba(36,20,15,.55); border: 1px solid rgba(242,185,40,.55); color: var(--krem); }
+.music-badge.live { background: #1d6b38; border-color: #7ee29f; color: #eafff0; }
+.music-badge.loading { background: #6b4d12; border-color: var(--emas); color: #fff5d6; }
+.music-badge.warn { background: #a84214; border-color: #ffbd7a; color: #fff; }
+.music-badge.synth { background: #4a3a2c; border-color: #c8a864; color: #f6e7c1; }
+.music-custom { background: #fffaf0; border: 1.5px solid #d9c394; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.music-custom b { font-size: 13px; color: var(--merah-tua); }
+.music-custom-row { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.music-url-input { flex: 1; min-width: 220px; font-size: 13px; padding: 7px 10px; }
+.music-ok { color: #226b32; font-weight: 700; font-size: 12px; }
+.music-err { color: #a8231a; font-weight: 700; font-size: 12px; }
+
+/* Pemutar Video Mini YouTube (tetap berukuran 240x135 saat disembunyikan agar browser tidak memutus audio) */
+.yt-dock { position: fixed; right: 16px; bottom: 118px; z-index: 25; background: rgba(36,20,15,.95); border: 2px solid var(--emas); border-radius: 10px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.5); width: 244px; }
+.yt-dock.hidden-deck { left: -320px; right: auto; bottom: 0; opacity: .01; pointer-events: none; }
+.yt-dock-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; background: var(--merah); font-size: 11px; font-weight: 800; color: var(--krem); }
+.yt-dock-bar button { font-size: 10.5px; padding: 2px 7px; border-width: 1px; }
+.yt-slot { width: 240px; height: 135px; background: #000; }
+.yt-slot-hajatan { height: 0; overflow: hidden; }
+.yt-dock.hidden-deck .yt-slot-hajatan { height: 135px; }
+
+/* Status Berteduh Saat Hujan */
+#shelter-tag { display: inline-flex; align-items: center; gap: 8px; background: rgba(24,54,84,.9); border: 2px solid #8fd3ff; border-radius: 8px; padding: 5px 10px; font-size: 13px; font-weight: 700; color: #eef8ff; pointer-events: auto; box-shadow: 0 4px 12px rgba(0,0,0,.28); }
+#shelter-tag.safe { background: rgba(28,74,44,.92); border-color: #8ee5a4; color: #effff3; }
+#shelter-tag button { font-size: 11.5px; padding: 3px 8px; border-width: 1.5px; border-radius: 6px; background: var(--merah-tua); border-color: var(--emas); }
+.shelter-panel { display: flex; flex-direction: column; gap: 10px; }
+.shelter-loc { font-weight: 800; font-size: 15px; color: #226b32; }
 
 @media (max-width: 760px) {
   .mapwrap { flex-direction: column; }

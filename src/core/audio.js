@@ -3,13 +3,18 @@
 // orgen koplo, santai pesisir, serta sound system hajatan spasial (Sound Horeg).
 import {
   DEFAULT_RIDE_MUSIC,
+  DEFAULT_MUSIC_SOURCE,
   REMIX_LAMPUNG,
   GITAR_KLASIK,
   ORGEN_KOPLO,
   SANTAI_PESISIR,
   normalizeRideMusic,
+  normalizeMusicSource,
+  resolveMusicSource,
   resolveAudioMix,
+  trackById,
 } from './music.js';
+import { OnlineAudio } from './online-audio.js';
 
 const SCALE = [293.66, 329.63, 369.99, 440, 493.88, 587.33, 659.25, 739.99];
 const PHRASES = [
@@ -26,12 +31,15 @@ export class Audio {
     this.sfxOn = true;
     this.ducked = false;
     this.rideMusic = DEFAULT_RIDE_MUSIC;
+    this.musicSource = DEFAULT_MUSIC_SOURCE;
+    this.customMusicUrl = '';
     this.activeTrack = DEFAULT_RIDE_MUSIC;
+    this.online = new OnlineAudio();
     this.step = 0;
     this.next = 0;
     this.hStep = 0;
     this.hNext = 0;
-    this.hajatan = { level: 0, pan: 0, boost: 0 };
+    this.hajatan = { level: 0, pan: 0, boost: 0, trackIdx: 0 };
     this.lastBeatTime = -10;
     this.lastHajatanBeatTime = -10;
   }
@@ -117,6 +125,7 @@ export class Audio {
     const soft = ctx.createBiquadFilter();
     soft.type = 'lowpass';
     soft.frequency.value = 5200;
+    this.rainFilter = soft;
     this.rainGain = ctx.createGain();
     this.rainGain.gain.value = 0;
     rain.connect(rf).connect(soft).connect(this.rainGain).connect(this.sfx);
@@ -136,18 +145,38 @@ export class Audio {
     this.rideMusic = normalizeRideMusic(id);
   }
 
-  setHajatan(level = 0, pan = 0, boost = 0) {
+  setMusicSource(src) {
+    this.musicSource = normalizeMusicSource(src);
+  }
+
+  setCustomMusicUrl(url) {
+    this.customMusicUrl = String(url || '').trim();
+  }
+
+  setHajatan(level = 0, pan = 0, boost = 0, trackIdx = 0) {
     this.hajatan.level = Math.max(0, Math.min(1, level || 0));
     this.hajatan.pan = Math.max(-0.75, Math.min(0.75, pan || 0));
     this.hajatan.boost = Math.max(0, Math.min(1, boost || 0));
+    this.hajatan.trackIdx = Math.max(0, Math.floor(trackIdx || 0));
+    this.online.setHajatanTrackIndex(this.hajatan.trackIdx);
   }
 
   // Denyut ketukan musik (0..1) untuk equalizer HUD & lampu/speaker hajatan.
   beatLevel(kind = 'any') {
-    if (!this.ctx || !this.musicOn) return 0;
-    const now = this.ctx.currentTime;
+    if (!this.musicOn) return 0;
+    const nowSec = this.ctx ? this.ctx.currentTime : performance.now() / 1000;
+    // Saat lagu online (YouTube / Radio Live) sedang memutar, hasilkan denyut sesuai BPM lagu.
+    const onlineH = this.online.hajatan?.isPlaying && this.hajatan.level > 0.02;
+    const onlineM = this.online.main?.isPlaying && this.activeTrack !== 'mati';
+    if ((kind === 'hajatan' && onlineH) || (kind === 'any' && (onlineH || onlineM))) {
+      const bpm = onlineH ? 138 : (trackById(this.activeTrack).bpm || 124);
+      const period = 60 / bpm;
+      const phase = (nowSec % period) / period;
+      return Math.exp(-phase * 4.5);
+    }
+    if (!this.ctx) return 0;
     const at = kind === 'hajatan' ? this.lastHajatanBeatTime : Math.max(this.lastBeatTime, this.lastHajatanBeatTime);
-    const dt = now - at;
+    const dt = nowSec - at;
     if (dt < 0 || dt > 0.35) return 0;
     return Math.exp(-dt * 11);
   }
@@ -420,26 +449,54 @@ export class Audio {
   }
 
   stepDuration(track, festive) {
-    if (track === 'remix_lampung') return REMIX_LAMPUNG.stepDur;
+    if (track === 'remix_lampung' || track === 'radio_dangdut' || track === 'kustom') return REMIX_LAMPUNG.stepDur;
     if (track === 'gitar_klasik') return GITAR_KLASIK.stepDur;
     if (track === 'orgen_koplo') return ORGEN_KOPLO.stepDur;
-    if (track === 'santai_pesisir') return SANTAI_PESISIR.stepDur;
+    if (track === 'lagu_lampung' || track === 'radio_lampung' || track === 'santai_pesisir') return SANTAI_PESISIR.stepDur;
     return festive ? 0.17 : 0.27;
   }
 
   tickMusic(festive, mode = 'foot') {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const mix = resolveAudioMix({
+    const mainSource = resolveMusicSource(this.rideMusic, this.customMusicUrl, this.musicSource);
+    const preMix = resolveAudioMix({
       musicOn: this.musicOn,
       ducked: this.ducked,
       mode,
       rideMusic: this.rideMusic,
+      musicSource: this.musicSource,
       festival: !!festive,
       hajatanLevel: this.hajatan.level,
       hajatanPan: this.hajatan.pan,
       hajatanBoost: this.hajatan.boost,
     });
+    // Sinkronkan pemutar online dulu supaya status mainReady/hajatanReady langsung akurat tanpa suara sintesis nyelip.
+    this.online.sync({
+      useOnlineMain: preMix.useOnlineMain && mainSource.mode === 'online',
+      mainSource,
+      mainVol: preMix.onlineMainVol,
+      useOnlineHajatan: preMix.useOnlineHajatan,
+      hajatanVol: preMix.onlineHajatanVol,
+    });
+
+    const mix = resolveAudioMix({
+      musicOn: this.musicOn,
+      ducked: this.ducked,
+      mode,
+      rideMusic: this.rideMusic,
+      musicSource: this.musicSource,
+      festival: !!festive,
+      hajatanLevel: this.hajatan.level,
+      hajatanPan: this.hajatan.pan,
+      hajatanBoost: this.hajatan.boost,
+      onlineMainReady: mainSource.mode === 'online' && this.online.mainReady,
+      onlineHajatanReady: this.online.hajatanReady,
+    });
+
+    if (!this.ctx) {
+      this.activeTrack = mix.activeTrack;
+      return;
+    }
+    const now = this.ctx.currentTime;
 
     if (mix.activeTrack !== this.activeTrack) {
       this.activeTrack = mix.activeTrack;
@@ -471,22 +528,24 @@ export class Audio {
       return;
     }
 
-    // Jadwalkan musik utama (kendaraan atau gamolan latar).
+    // Jadwalkan musik utama (fallback sintesis offline atau gamolan latar saat jalan kaki).
     if (mix.activeTrack !== 'mati' && mix.mainGain > 0.004) {
       if (this.next < now) this.next = now + 0.05;
       const dur = this.stepDuration(mix.activeTrack, festive);
       while (this.next < now + 0.28) {
         const s = this.step++;
-        if (mix.activeTrack === 'remix_lampung') this.scheduleRemixLampung(s, this.next, this.music, { horeg: false, trackBeat: 'main' });
-        else if (mix.activeTrack === 'gitar_klasik') this.scheduleGitarKlasik(s, this.next, this.music);
+        if (mix.activeTrack === 'remix_lampung' || mix.activeTrack === 'radio_dangdut' || mix.activeTrack === 'kustom') {
+          this.scheduleRemixLampung(s, this.next, this.music, { horeg: false, trackBeat: 'main' });
+        } else if (mix.activeTrack === 'gitar_klasik') this.scheduleGitarKlasik(s, this.next, this.music);
         else if (mix.activeTrack === 'orgen_koplo') this.scheduleOrgenKoplo(s, this.next, this.music);
-        else if (mix.activeTrack === 'santai_pesisir') this.scheduleSantaiPesisir(s, this.next, this.music);
-        else this.scheduleGamolan(s, this.next, festive, this.music);
+        else if (mix.activeTrack === 'lagu_lampung' || mix.activeTrack === 'radio_lampung' || mix.activeTrack === 'santai_pesisir') {
+          this.scheduleSantaiPesisir(s, this.next, this.music);
+        } else this.scheduleGamolan(s, this.next, festive, this.music);
         this.next += dur;
       }
     }
 
-    // Jadwalkan sound system hajatan (Remix Lampung versi Sound Horeg).
+    // Jadwalkan sound system hajatan (fallback sintesis offline jika YouTube/Radio sedang tidak tersambung).
     if (hajatanAudible) {
       if (this.hNext < now) this.hNext = now + 0.05;
       while (this.hNext < now + 0.26) {
@@ -508,8 +567,12 @@ export class Audio {
       for (let i = 0; i < 3; i++) this.tone(4300, 0.04, { at: t + i * 0.07, vol: 0.016 });
   }
 
-  rain(level) {
-    if (this.ctx) this.rainGain.gain.setTargetAtTime(level * 0.16, this.ctx.currentTime, 0.3);
+  // sheltered = true meredam suara hujan jadi lebih hangat seperti bunyi hujan di atap.
+  rain(level, sheltered = false) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.rainGain.gain.setTargetAtTime(level * (sheltered ? 0.075 : 0.16), t, 0.3);
+    if (this.rainFilter) this.rainFilter.frequency.setTargetAtTime(sheltered ? 1450 : 5200, t, 0.25);
   }
 
   // k = kerasnya (0..1)

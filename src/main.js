@@ -23,7 +23,8 @@ import { GameMap } from './ui/map.js';
 import { buildPustaka } from './ui/pustaka.js';
 import { buildCustomizer } from './ui/customizer.js';
 import { buildMusicPicker } from './ui/music-ui.js';
-import { trackById, playerDeckTitle, normalizeRideMusic } from './core/music.js';
+import { trackById, playerDeckTitle, normalizeRideMusic, normalizeMusicSource } from './core/music.js';
+import { isRaining } from './game/shelter-rules.js';
 import { characterMods, statBudget, normalizeCharacter, PRESETS } from './game/character.js';
 
 const $ = (s) => document.querySelector(s);
@@ -54,6 +55,7 @@ let mode = 'title';
 let paused = false;
 let musicPickerOpen = false;
 let musicHudNodes = null;
+let shelterHudNodes = null;
 let elapsed = 0;
 let saveTimer = 0;
 let miniTimer = 0;
@@ -75,8 +77,11 @@ function resize() {
 function applySettings() {
   const s = state.settings, q = QUALITY[s.quality];
   s.rideMusic = normalizeRideMusic(s.rideMusic);
+  s.musicSource = normalizeMusicSource(s.musicSource);
   audio.setMusic(s.music);
   audio.setRideMusic(s.rideMusic);
+  audio.setMusicSource(s.musicSource);
+  audio.setCustomMusicUrl(s.customMusicUrl || '');
   audio.setSfx(s.sfx);
   voice.setEnabled(s.voice);
   ui.autoNext = s.autoNext;
@@ -137,7 +142,7 @@ function startPlay(fresh, startId = 'rumah') {
       Object.assign(state, { start: origin.id, pos: [d.x, d.z, d.heading], visited: [], journey: { id: origin.journey, step: 0 } });
     }
   }
-  game = new Game({ world, scene, player, rig, life, ui, audio, voice, map, state, persist, snapshot });
+  game = new Game({ world, scene, player, rig, life, weather, ui, audio, voice, map, state, persist, snapshot });
   // Pemain baru langsung menghadap Tamong.
   const sx = place('balam').x - 5, sz = place('balam').z + 1;
   const [x, z, heading] = state.pos || [sx, sz, Math.atan2(game.tamong.x - sx, game.tamong.z - sz)];
@@ -265,7 +270,7 @@ function helpBody() {
     ['W A S D / panah', 'Jalan, gas, rem, belok'], ['Shift', 'Lari / tambah gas'], ['Spasi', 'Lompat / rem tangan'],
     ['E', 'Ketok pintu rumah, ngobrol warga/petugas, jajan warung/toko, servis bengkel, isi bensin, naik perahu'], ['F', 'Naik/turun kendaraan, panggil motor, cegat kendaraan di jalan, turun perahu'], ['Geser trackpad / mouse', 'Putar kamera (klik tahan lalu geser)'],
     ['Q dan R', 'Putar kamera lewat keyboard'], ['Scroll dua jari', 'Perbesar dan perkecil'], ['M', 'Peta, info daerah, petunjuk arah, dan lompat cepat'], ['N', 'Misi perjalanan antarkota'],
-    ['J', 'Buku petualangan'], ['C', 'Studio kustomisasi karakter, atribut, bakat, & Si Jalu'], ['L', 'Pustaka Lampung (ensiklopedia, kamus, dan kuis)'], ['V', 'Pilih musik kendaraan (termasuk Remix Lampung) & cek info hajatan'], ['X', 'Ganti cepat lagu berikutnya saat berkendara'], ['P', 'Foto'], ['B', 'Panggil tukang tambal ban atau antar bensin'], ['G', 'Rombongan teman jalan dan nama baik'], ['K', 'Klakson (minta tolong saat dikejar)'], ['T', 'Ganti waktu: pagi, siang, sore, malam'], ['Esc', 'Jeda dan pengaturan'],
+    ['J', 'Buku petualangan'], ['C', 'Studio kustomisasi karakter, atribut, bakat, & Si Jalu'], ['L', 'Pustaka Lampung (ensiklopedia, kamus, dan kuis)'], ['V', 'Pilih musik kendaraan online asli (Remix Lampung, Radio, link sendiri) & info hajatan'], ['X', 'Ganti cepat lagu berikutnya saat berkendara'], ['U', 'Berteduh saat hujan / cari tempat neduh terdekat'], ['P', 'Foto'], ['B', 'Panggil tukang tambal ban atau antar bensin'], ['G', 'Rombongan teman jalan dan nama baik'], ['K', 'Klakson (minta tolong saat dikejar)'], ['T', 'Ganti waktu: pagi, siang, sore, malam'], ['Esc', 'Jeda dan pengaturan'],
   ];
   return h('div', { class: 'keys' }, rows.map(([k, d]) => h('div', {}, h('kbd', {}, k), h('span', {}, d))));
 }
@@ -337,6 +342,7 @@ function openMusicPicker() {
   const picker = buildMusicPicker({
     state,
     player,
+    audio,
     hajatans: game?.hajatan?.activeList() || [],
     onSelect: (id) => {
       game.setRideMusic(id);
@@ -347,6 +353,12 @@ function openMusicPicker() {
       applySettings();
       persist();
     },
+    onToggleSource: (src) => {
+      game.setMusicSource(src);
+    },
+    onSetCustomUrl: (url) => {
+      game.setCustomMusicUrl(url);
+    },
     onNavHajatan: (hj) => {
       game.setNav(hj.id);
       ui.close();
@@ -356,10 +368,16 @@ function openMusicPicker() {
   musicPickerOpen = true;
   ui.open(ui.panel('Musik Kendaraan & Hajatan', picker.node, { wide: true }), {
     onKey: (c) => {
-      if (c === 'Escape' || c === 'KeyV') return ui.close();
+      const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
+      if (c === 'Escape') return ui.close();
+      if (typing) return;
+      if (c === 'KeyV') return ui.close();
       if (c.startsWith('Digit')) picker.pickIndex(Number(c.slice(5)) - 1);
     },
-    onClose: () => { musicPickerOpen = false; },
+    onClose: () => {
+      musicPickerOpen = false;
+      picker.dispose();
+    },
   });
 }
 
@@ -518,9 +536,41 @@ function hud(target) {
   const ride = player.mode === 'motor' ? ` · ${player.spec.name}${player.ride?.stolen ? ' (curian)' : ''}` : '';
   ui.set('#speed', `${Math.round(Math.abs(player.speed) * 3.6)} km/j${ride}${player.mode === 'motor' ? (player.tire <= 0 ? ' · BAN BOCOR, tekan B' : ` · ban ${Math.ceil(player.tire)}%`) + fuel : ''}${player.boost > 0 ? ' · efek kopi' : ''}`);
   updateMusicHud();
+  updateShelterHud();
   const chase = game.street.chase;
   ui.show('#danger', !!chase);
   if (chase) ui.set('#danger', chase.reason === 'rampas' ? `Warga mengejar ${Math.round(chase.gap)} m di belakang · lepaskan mereka di jalan sepi, atau berhenti dan kembalikan (F)` : `Pengejar ${Math.round(chase.gap)} m di belakang · menuju kampung atau pos ronda · K klakson`);
+}
+
+function updateShelterHud() {
+  const el = $('#shelter-tag');
+  if (!el) return;
+  const raining = isRaining(weather.rain);
+  const show = raining || game.shelteringSit;
+  el.hidden = !show;
+  if (!show) return;
+  if (!shelterHudNodes) {
+    const text = h('span');
+    const btn = h('button', {
+      type: 'button',
+      onclick: (e) => {
+        e.stopPropagation();
+        if (!ui.busy) game.openShelterMenu();
+      },
+    });
+    el.replaceChildren(text, btn);
+    shelterHudNodes = { text, btn };
+  }
+  const sh = game.shelter;
+  el.className = sh ? 'safe' : '';
+  const msg = sh
+    ? (game.shelteringSit ? `☂ Duduk berteduh · ${sh.name}` : `☂ Berteduh · ${sh.name}`)
+    : (player.mode === 'motor' && player.spec.twoWheel && weather.rain > 0.35
+      ? '☔ Hujan · Pakai ponco (cari atap)'
+      : '☔ Kehujanan · Cari tempat neduh');
+  const btnTxt = sh ? 'U Neduh' : 'U Cari Atap';
+  if (shelterHudNodes.text.textContent !== msg) shelterHudNodes.text.textContent = msg;
+  if (shelterHudNodes.btn.textContent !== btnTxt) shelterHudNodes.btn.textContent = btnTxt;
 }
 
 function updateMusicHud() {
@@ -537,11 +587,17 @@ function updateMusicHud() {
     const bars = [h('i'), h('i'), h('i')];
     const title = h('span', { class: 'mh-title' });
     const sub = h('span', { class: 'mh-sub' });
+    const playBtn = h('button', {
+      type: 'button',
+      class: 'mh-btn',
+      title: 'Putar audio online',
+      onclick: (e) => { e.stopPropagation(); audio.unlock(); audio.online.kickAll(); },
+    }, '▶');
     const nextBtn = h('button', {
       type: 'button',
       class: 'mh-btn',
       title: 'Ganti lagu berikutnya (X)',
-      onclick: (e) => { e.stopPropagation(); if (!ui.busy) { audio.unlock(); game.cycleRideMusic(1); } },
+      onclick: (e) => { e.stopPropagation(); if (!ui.busy) { audio.unlock(); game.cycleRideMusic(1); audio.online.kickAll(); } },
     }, 'X ›');
     const pickBtn = h('button', {
       type: 'button',
@@ -552,25 +608,31 @@ function updateMusicHud() {
     box.replaceChildren(
       h('span', { class: 'eq', 'aria-hidden': 'true' }, ...bars),
       h('div', { class: 'mh-info' }, title, sub),
-      h('div', { class: 'mh-btns' }, nextBtn, pickBtn),
+      h('div', { class: 'mh-btns' }, playBtn, nextBtn, pickBtn),
     );
-    musicHudNodes = { bars, title, sub, nextBtn };
+    musicHudNodes = { bars, title, sub, playBtn, nextBtn };
   }
 
   const track = trackById(state.settings.rideMusic);
   const muted = !state.settings.music || (!nearHajatan && track.id === 'mati');
+  const onlineMode = state.settings.musicSource !== 'synth';
+  const st = audio.online.status(nearHajatan ? 'hajatan' : 'main');
+  const needClick = !muted && onlineMode && st.state === 'need-click';
   box.className = `${riding ? '' : 'foot'}${nearHajatan ? ' hajatan' : ''}${muted ? ' muted' : ''}`.trim();
   musicHudNodes.nextBtn.hidden = !riding;
+  musicHudNodes.playBtn.hidden = !needClick;
+
+  const badge = !onlineMode ? 'Offline' : st.state === 'playing' ? (st.mode === 'stream' ? 'Live' : 'Online') : st.state === 'loading' ? 'Menyambung...' : st.state === 'need-click' ? 'Klik ▶' : 'Sintesis';
 
   if (nearHajatan) {
     const titleTxt = `♪ Hajatan · Remix Lampung`;
-    const subTxt = `${hj.venue.label} (${Math.round(hj.dist)} m)${riding ? ' · V musik' : ' · E mampir'}`;
+    const subTxt = `${hj.venue.label} (${Math.round(hj.dist)} m) · ${badge}${riding ? '' : ' · E mampir'}`;
     if (musicHudNodes.title.textContent !== titleTxt) musicHudNodes.title.textContent = titleTxt;
     if (musicHudNodes.sub.textContent !== subTxt) musicHudNodes.sub.textContent = subTxt;
   } else {
     const deck = playerDeckTitle(player.mode, player.spec);
     const titleTxt = `♪ ${track.name}`;
-    const subTxt = !state.settings.music ? `${deck} · Musik global mati` : `${deck} · X ganti · V pilih`;
+    const subTxt = !state.settings.music ? `${deck} · Musik global mati` : track.id === 'mati' ? `${deck} · Hening` : `${deck} · ${badge} · X ganti`;
     if (musicHudNodes.title.textContent !== titleTxt) musicHudNodes.title.textContent = titleTxt;
     if (musicHudNodes.sub.textContent !== subTxt) musicHudNodes.sub.textContent = subTxt;
   }
@@ -610,7 +672,8 @@ function step(dt) {
     else if (code === 'KeyC') openCustomizer();
     else if (code === 'KeyL') openPustaka();
     else if (code === 'KeyV') openMusicPicker();
-    else if (code === 'KeyX') game.cycleRideMusic(1);
+    else if (code === 'KeyX') { audio.unlock(); game.cycleRideMusic(1); audio.online.kickAll(); }
+    else if (code === 'KeyU') game.openShelterMenu();
     else if (code === 'KeyH') openHelp();
     else if (code === 'KeyP') game.takePhoto();
     else if (code === 'KeyB') game.callPatcher();
@@ -641,13 +704,14 @@ function step(dt) {
     const target = game.update(dt, elapsed);
     rig.update(dt, ui.busy ? { dragX: 0, dragY: 0, wheel: 0, down: () => false, axis: () => ({ x: 0, y: 0 }), lastDrag: input.lastDrag } : input, player, performance.now() / 1000);
     sky.update(state.hour, player.pos, dt);
-    weather.update(dt, { camera, player, hour: state.hour, scene, baseFog, onThunder: () => audio.play('thunder'), running: !ui.busy });
+    const sheltered = !!game.shelter;
+    weather.update(dt, { camera, player, hour: state.hour, scene, baseFog, onThunder: () => audio.play('thunder'), running: !ui.busy, sheltered });
     updateEnvironment(elapsed, dt, sky, weather);
     player.wet = weather.wet;
     player.rain = weather.rain;
-    updateAtmosphere(dt, { effects, player, life, weather, world, throttle: controls.axis().y > 0 ? 1 : 0 });
+    updateAtmosphere(dt, { effects, player, life, weather, world, throttle: controls.axis().y > 0 ? 1 : 0, sheltered });
     effects.update(dt, (x, z) => world.ground(x, z), renderer.domElement.height, camera.fov, 1 - sky.night * 0.65);
-    audio.rain(weather.rain);
+    audio.rain(weather.rain, sheltered);
     world.cull(player.pos, scene.fog.far, 1);
     world.update(dt, elapsed);
     hud(target);

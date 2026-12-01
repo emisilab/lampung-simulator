@@ -8,14 +8,15 @@ import { rng, angleDamp, clamp } from '../core/math.js';
 import { crowdPlan, makeProfile, effectiveActivity, ambientLine, pickExchange, tagName, ARCHETYPES } from '../game/npc-rules.js';
 import { usesUmbrella } from '../world/fxrules.js';
 import { localTopics } from '../game/local-rules.js';
+import { SHELTER_BUILDING_TYPES, shelterSpotFor, SHELTER_CHAT, isRaining } from '../game/shelter-rules.js';
 
 const HOME_TYPES = ['tembok1', 'tembok2', 'tembok3', 'panggung1', 'panggung2', 'bali', 'ruko'];
-const COVER_TYPES = ['warung', 'saung', 'poskamling', 'masjid', 'sekolah', 'bengkel', 'ruko'];
+const COVER_TYPES = SHELTER_BUILDING_TYPES;
 const SEE = 330; // di luar jarak ini warga dibekukan
 const DRAW = 150;
 const UMBRELLAS = [0xb8231a, 0x1f5c8a, 0x2e2e36, 0x1f7a4a, 0xd9a520, 0x7a2f6b]; // di luar jarak ini warga tidak digambar (hemat tenaga grafis)
 const NEAR = 120; // di dalam jarak ini warga bertabrakan dengan bangunan
-const SOCIAL = new Set(['social', 'errand', 'wander', 'rest', 'work', 'eat', 'guard']);
+const SOCIAL = new Set(['social', 'errand', 'wander', 'rest', 'work', 'eat', 'guard', 'shelter']);
 const ROAM = { wander: 1.6, play: 3.4, social: 0.9, errand: 1.9, rest: 0, eat: 0, work: 0, school: 0.5, guard: 0, shelter: 0, sleep: 1.4 };
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -31,6 +32,9 @@ export class Crowd {
     this.chats = [];
     this.pairTimer = 0;
     this.waveCooldown = 0;
+    this.wasRaining = false;
+    this.shelterSlots = new Map();
+    this.hajatans = [];
     this.items = new Map();
     for (const it of world.settlement.items) {
       if (!this.items.has(it.type)) this.items.set(it.type, []);
@@ -298,11 +302,32 @@ export class Crowd {
     return s;
   }
 
-  // Titik berteduh terdekat.
+  // Titik berteduh terdekat tepat di bawah kanopi/teras/saung/SPBU/tenda hajatan.
   cover(a) {
     const p = a.mesh.position;
-    const it = this.nearestItem(COVER_TYPES, p.x, p.z, 80);
-    return this.freeAt(it ? this.front(it, 0.9) : a.home);
+    let best = null;
+    let bd = 95;
+    for (const t of COVER_TYPES) {
+      for (const it of this.items.get(t) || []) {
+        const d = Math.hypot(it.x - p.x, it.z - p.z);
+        if (d < bd) { bd = d; best = it; }
+      }
+    }
+    for (const s of this.world.shops || []) {
+      if (s.bx == null || s.bz == null) continue;
+      const d = Math.hypot(s.bx - p.x, s.bz - p.z);
+      if (d < bd) { bd = d; best = { type: 'story', x: s.bx, z: s.bz, rot: s.rot || 0 }; }
+    }
+    for (const hj of this.hajatans || []) {
+      const d = Math.hypot(hj.x - p.x, hj.z - p.z);
+      if (d < bd) { bd = d; best = { type: 'hajatan', x: hj.x, z: hj.z, rot: hj.rot || 0 }; }
+    }
+    if (!best) return this.freeAt(a.home);
+    const key = `${Math.round(best.x)},${Math.round(best.z)}`;
+    const slot = this.shelterSlots.get(key) || 0;
+    this.shelterSlots.set(key, slot + 1);
+    a.shelterYaw = best.rot || 0;
+    return shelterSpotFor(best, slot);
   }
 
   errandGoal(a) {
@@ -453,6 +478,17 @@ export class Crowd {
       a.goal = { x: m.position.x + (this.rand() - 0.5) * 3, z: m.position.z + (this.rand() - 0.5) * 3 };
       a.arrived = false;
       a.timer = 0;
+    }
+    // Warga yang baru berteduh: arahkan pandang keluar menonton hujan & sesekali menyapa.
+    if (a.act === 'shelter' && a.arrived && a.shelterYaw != null) {
+      const d = dist(m.position, this.player.pos);
+      if (d < 8) a.yaw = Math.atan2(this.player.pos.x - m.position.x, this.player.pos.z - m.position.z);
+      else a.yaw = a.shelterYaw;
+      m.rotation.y = angleDamp(m.rotation.y, a.yaw, 5, dt);
+      if (a.timer > 3 && !a.bubble && d < 18 && this.rand() < dt * 0.08) {
+        this.say(a, SHELTER_CHAT.huddle[Math.floor(this.rand() * SHELTER_CHAT.huddle.length)], 3.2);
+      }
+      return;
     }
     // Sesekali menggumam sendiri.
     if (a.timer > 2 && !a.bubble && this.rand() < dt * 0.04 * (0.4 + a.p.traits.chatty)) {
@@ -666,7 +702,21 @@ export class Crowd {
     this.time = ctx.time;
     this.player = ctx.player;
     this.rapport = ctx.rapport;
+    this.hajatans = ctx.hajatans || [];
     const pl = ctx.player;
+    const rainVal = ctx.rain || 0;
+    const rainingNow = isRaining(rainVal);
+    const rainStarted = rainingNow && !this.wasRaining;
+    if (rainStarted) {
+      this.shelterSlots.clear();
+      // Hujan baru mulai: hentikan obrolan luar ruangan supaya warga segera lari berteduh!
+      for (const c of [...this.chats]) this.endChat(c);
+    } else if (!rainingNow && this.wasRaining) {
+      this.shelterSlots.clear();
+    }
+    this.wasRaining = rainingNow;
+    let rushShouts = 0;
+
     this.pairTimer -= dt;
     if (this.pairTimer <= 0) {
       this.pairTimer = 1.1;
@@ -681,17 +731,21 @@ export class Crowd {
       } else {
         const d = dist(a.mesh.position, pl.pos);
         if (d > SEE) { if (!a.fresh && !a.hidden) a.mesh.visible = false; continue; }
-        // Jadwal dicek tiap beberapa detik, bukan tiap frame.
+        // Jadwal dicek tiap beberapa detik, atau langsung saat hujan mulai/reda.
         if (a.act === 'script') this.tempStep(a, dt, ctx);
         else {
           a.sched = (a.sched ?? this.rand() * 2) - dt;
-          if (!a.act) a.sched = 0;
-          const act = a.sched <= 0 ? effectiveActivity(a.p.arch, ctx.hour, ctx.wet) : a.act;
+          if (!a.act || rainStarted || (!rainingNow && a.act === 'shelter')) a.sched = 0;
+          const act = a.sched <= 0 ? effectiveActivity(a.p.arch, ctx.hour, rainVal) : a.act;
           if (a.sched <= 0) a.sched = 2 + this.rand();
           if (act !== a.act && !a.talking && !a.chat) {
             // Berganti kegiatan di luar pandangan: langsung pindah, tidak perlu berjalan.
             if (d > 90) a.fresh = true;
             this.enter(a, act);
+            if (act === 'shelter' && d < 36 && rushShouts < 3 && !a.bubble) {
+              rushShouts++;
+              this.say(a, SHELTER_CHAT.rush[Math.floor(this.rand() * SHELTER_CHAT.rush.length)], 2.8);
+            }
           }
           this.live(a, dt, ctx);
         }
