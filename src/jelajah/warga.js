@@ -209,7 +209,8 @@ export class Warga {
     const sisi = teman ? teman.sisi : Math.random() < 0.5 ? -1 : 1;
     this.pejalan.push({
       mesh, jenis, road: near.id, k, t, arah: Math.random() < 0.5 ? 1 : -1, sisi,
-      jarakTepi: KELAS[near.cls].half + 0.55 + Math.random() * 0.6, posisi: 0, nyebrang: 0,
+      // Berjalan di bahu jalan, di luar aspal dan jalur tanahnya, bukan di badan jalan.
+      jarakTepi: KELAS[near.cls].half + (near.cls <= 3 ? 1.9 : 1.3) + Math.random() * 0.9, posisi: 0, nyebrang: 0,
       laju: jenis === 'anak' || jenis === 'pelajar' ? 1.5 : 0.9 + Math.random() * 0.5,
       gx: 0, gz: 0, kaget: 0, x: near.x, z: near.z, yaw: 0, disapa: false,
     });
@@ -220,10 +221,32 @@ export class Warga {
     const w = this.pejalan[this.pejalan.length - 1];
     w.posisi = sisi * w.jarakTepi;
     this.gerak(w, 0);
+    if (!this.periksaTepi(w)) {
+      this.pejalan.pop();
+      this.lepas(w);
+      return false;
+    }
     if (teman) return true;
     // Sering kali orang berjalan berdua.
     if (Math.random() < 0.4) this.munculkan(dekat, w);
     return true;
+  }
+
+  // Pejalan tidak boleh berdiri di aspal jalan lain yang sejajar (jalur ganda atau jalan berimpitan): pindah ke sisi
+  // seberang. Memotong mulut jalan yang tegak lurus tidak dipersoalkan. Mengembalikan false bila kedua sisi buruk.
+  periksaTepi(w) {
+    const { peta, dunia } = this.game;
+    const buruk = () => {
+      const tepi = dunia.tepiJalan(w.x, w.z);
+      if (!tepi || tepi.gap >= 0.2) return false;
+      const p = peta.roads[w.road].pts, k = w.k;
+      return Math.abs(Math.sin(tepi.yaw - Math.atan2(p[k + 2] - p[k], p[k + 3] - p[k + 1]))) < 0.5;
+    };
+    if (!buruk()) return true;
+    w.sisi = -w.sisi;
+    w.posisi = w.sisi * w.jarakTepi;
+    this.gerak(w, 0);
+    return !buruk();
   }
 
   gerak(w, dt) {
@@ -250,6 +273,11 @@ export class Warga {
     w.mesh.position.set(w.x, dunia.y(w.x, w.z) + 0.06, w.z);
     w.mesh.rotation.y = w.yaw;
     animatePerson(w.mesh, dt, diam ? 0 : w.laju);
+    // Sesekali periksa lagi, karena jalur ganda bisa muncul di tengah perjalanan.
+    if (dt > 0 && !w.nyebrang && (w.cekTepi = (w.cekTepi || 0) - dt) <= 0) {
+      w.cekTepi = 0.35;
+      if (!this.periksaTepi(w)) w.buang = true;
+    }
   }
 
   // Atap terdekat (bangunan, pos ronda, tenda hajatan) dalam 40 m; tiap atap dibagi beberapa tempat berdiri.
@@ -394,7 +422,7 @@ export class Warga {
     for (let i = this.pejalan.length - 1; i >= 0; i--) {
       const w = this.pejalan[i];
       const jauh = Math.hypot(w.x - pl.x, w.z - pl.z);
-      if (jauh > 120 || (this.pejalan.length > target + 1 && jauh > 70)) {
+      if (w.buang || jauh > 120 || (this.pejalan.length > target + 1 && jauh > 70)) {
         this.lepas(w);
         this.pejalan.splice(i, 1);
         continue;
@@ -414,7 +442,8 @@ export class Warga {
         w.gx *= pulih;
         w.gz *= pulih;
       }
-      if (!w.nyebrang && jauh > 25 && jauh < 70 && depan > 20 && Math.random() < 0.012 * dt) w.nyebrang = -w.sisi;
+      // Menyeberang hanya di jalan kecil yang lengang; jalan raya tidak diseberangi sembarangan.
+      if (!w.nyebrang && jauh > 25 && jauh < 70 && depan > 20 && peta.roads[w.road].cls >= 4 && Math.random() < 0.006 * dt) w.nyebrang = -w.sisi;
       this.gerak(w, dt);
       if (!pl.jalanKaki && jauh < 0.75) {
         const nx = (w.x - pl.x) / (jauh || 1), nz = (w.z - pl.z) / (jauh || 1);

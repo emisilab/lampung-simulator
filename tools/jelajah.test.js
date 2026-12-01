@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Peta } from '../src/jelajah/peta.js';
+import { Peta, lengkungkan } from '../src/jelajah/peta.js';
+import { sudutTapak, titikUji, bertumpuk, didalamTapak, semuaDi } from '../src/jelajah/tapak.js';
+import { fase, PANJANG_SIKLUS, lajuLampu, hadang, simpangBerlampu, sumbuArah } from '../src/jelajah/lampu-aturan.js';
 import { project } from '../src/jelajah/proyeksi.js';
 import { lajur, lajuAman, rugiBentur, ujung, selisihSudut, sambungan, pilihArah, posisiJalur } from '../src/jelajah/lalu.js';
 import { bodyContact } from '../src/core/physics.js';
@@ -290,4 +292,105 @@ test('atap bangunan bisa dicapai tanpa tertahan tembok, juga rumah yang diperkec
       assert.ok(luar, `${type} skala ${skala}: seluruh atap tertutup tembok`);
     }
   }
+});
+
+// ---------- Jalan halus, tapak bangunan, dan lampu lalu lintas ----------
+const belokan = (p, i) => {
+  const a = Math.atan2(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1]), b = Math.atan2(p[i * 2 + 2] - p[i * 2], p[i * 2 + 3] - p[i * 2 + 1]);
+  return Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+};
+
+test('tikungan dibulatkan: ujung tetap, belokan tajam jadi beberapa belokan kecil, panjang nyaris sama', () => {
+  const asli = [0, 0, 0, 60, 60, 60, 60, 120]; // dua sudut 90°
+  const halus = lengkungkan(asli, () => false);
+  assert.deepEqual([halus[0], halus[1], halus.at(-2), halus.at(-1)], [0, 0, 60, 120]);
+  for (let i = 1; i < halus.length / 2 - 1; i++) assert.ok(belokan(halus, i) < 0.6, `belokan ${i}: ${belokan(halus, i)}`);
+  const panjang = (p) => { let n = 0; for (let k = 2; k < p.length; k += 2) n += Math.hypot(p[k] - p[k - 2], p[k + 1] - p[k - 1]); return n; };
+  assert.ok(Math.abs(panjang(halus) - panjang(asli)) < 8);
+});
+
+test('titik simpang tidak bergeser, dan belokan landai atau pendek dibiarkan', () => {
+  const asli = [0, 0, 0, 60, 60, 60, 60, 120];
+  const halus = lengkungkan(asli, (i) => i === 1); // titik ke-2 dipakai jalan lain
+  assert.ok(Array.from({ length: halus.length / 2 }, (_, i) => [halus[i * 2], halus[i * 2 + 1]]).some(([x, z]) => x === 0 && z === 60));
+  assert.deepEqual(Array.from(lengkungkan([0, 0, 0, 50, 3, 100], () => false)), [0, 0, 0, 50, 3, 100]); // ≈3°: tetap
+  assert.deepEqual(Array.from(lengkungkan([0, 0, 0, 1, 1, 1, 1, 2], () => false)), [0, 0, 0, 1, 1, 1, 1, 2]); // ruas 1 m
+});
+
+test('jalan di peta sudah halus dan simpangnya tetap tersambung', () => {
+  const sudut = [];
+  for (const r of peta.roads.slice(0, 20000)) for (let i = 1; i < r.pts.length / 2 - 1; i++) sudut.push(belokan(r.pts, i));
+  const tajam = sudut.filter((v) => v > 0.9).length / sudut.length;
+  assert.ok(tajam < 0.12, `belokan >52° masih ${(tajam * 100).toFixed(1)}%`);
+  const g = peta.buildGraph();
+  assert.ok(g.size > 0.9 * g.count * 0.8, 'jaringan utama masih besar');
+  const a = project(...LOKASI.kalianda ?? [105.6, -5.7]), r = peta.route(at('adipura'), a);
+  assert.ok(r && r.meters > 30000 && r.meters < 90000, `rute Kalianda ${r?.meters}`);
+});
+
+test('tapak bangunan: sudut, tumpang tindih, dan titik di dalam', () => {
+  const kotak = [-4, 4, -5, 5];
+  const lurus = sudutTapak(kotak, 100, 50, 0);
+  assert.deepEqual(lurus.map(([x, z]) => [x, z]), [[96, 45], [104, 45], [104, 55], [96, 55]]);
+  const putar = sudutTapak(kotak, 0, 0, Math.PI / 2); // +z menjadi +x
+  assert.ok(putar.every(([x, z]) => Math.abs(Math.abs(x) - 5) < 1e-9 && Math.abs(Math.abs(z) - 4) < 1e-9));
+  assert.equal(titikUji(lurus).length, 9);
+  assert.ok(bertumpuk(lurus, sudutTapak(kotak, 106, 50, 0)));
+  assert.ok(!bertumpuk(lurus, sudutTapak(kotak, 109, 50, 0)));
+  assert.ok(!bertumpuk(lurus, sudutTapak(kotak, 100, 50, 0.3).map(([x, z]) => [x + 30, z])));
+  assert.ok(bertumpuk(sudutTapak(kotak, 0, 0, 0.7), sudutTapak(kotak, 3, 3, -0.4)));
+  assert.ok(semuaDi(lurus, 90, 110, 40, 60) && !semuaDi(lurus, 98, 110, 40, 60));
+  const t = { cx: 100, cz: 50, yaw: 0.6, kotak };
+  assert.ok(didalamTapak(t, 100, 50) && !didalamTapak(t, 130, 50) && didalamTapak(t, 100 + 8, 50, 8));
+});
+
+test('lampu merah: siklus bergantian tanpa dua sumbu hijau bersamaan', () => {
+  let hijau0 = 0, hijau1 = 0;
+  for (let t = 0; t < PANJANG_SIKLUS * 3; t += 0.5) {
+    const { warna } = fase(t, 0.37);
+    assert.ok(!(warna[0] === 'hijau' && warna[1] !== 'merah') && !(warna[1] === 'hijau' && warna[0] !== 'merah'), `bentrok di ${t}`);
+    hijau0 += warna[0] === 'hijau';
+    hijau1 += warna[1] === 'hijau';
+  }
+  assert.ok(hijau0 > 0 && hijau1 > 0 && hijau0 > hijau1);
+  assert.deepEqual(fase(0).warna, ['hijau', 'merah']);
+  assert.equal(fase(30.5).warna[0], 'kuning');
+  assert.equal(fase(PANJANG_SIKLUS + 1, 0).warna[0], fase(1, 0).warna[0]);
+});
+
+test('lampu merah: kendaraan melambat, berhenti di garis, dan tidak menahan yang sudah lewat', () => {
+  assert.equal(lajuLampu(10, 50, 'hijau'), 10);
+  assert.ok(lajuLampu(10, 10, 'merah') < 10 && lajuLampu(10, 10, 'merah') > 0); // sudah dekat: mulai mengerem
+  assert.equal(lajuLampu(10, 60, 'merah'), 10); // masih jauh: belum perlu
+  assert.equal(lajuLampu(10, 0.1, 'merah'), 0);
+  assert.equal(lajuLampu(10, -3, 'merah'), 10);
+  assert.equal(lajuLampu(10, 4, 'kuning'), 10); // tidak sempat berhenti
+  let v = 12, jarak = 60; // berhenti halus sebelum garis, tidak menembus
+  for (let i = 0; i < 2000 && v > 0.01; i++) { v = Math.min(v, lajuLampu(12, jarak, 'merah')); jarak -= v / 30; }
+  assert.ok(jarak > -0.5 && jarak < 1.5, `berhenti di ${jarak}`);
+});
+
+test('lampu merah: letak simpang terhadap kendaraan', () => {
+  const S = { x: 0, z: 0, yaw0: 0, garis: 10 };
+  const d = hadang(S, 0, -30, 0); // menuju simpang dari selatan
+  assert.ok(d && Math.abs(d.jarak - 20) < 1e-9 && d.sumbu === 0);
+  assert.equal(hadang(S, 0, 30, 0), null); // sudah lewat, menjauh
+  assert.equal(hadang(S, 12, -30, 0), null); // jalur lain, terlalu ke samping
+  assert.equal(hadang(S, 0, -80, 0), null); // masih jauh
+  assert.equal(hadang(S, -30, 0, Math.PI / 2).sumbu, 1); // dari jalan yang memotong
+  assert.equal(sumbuArah(Math.PI, 0), 0);
+});
+
+test('simpang berlampu hanya di persimpangan besar, tersebar, dan tetap sama', () => {
+  const kota = [];
+  for (let i = -20; i <= 20; i++) for (let j = -20; j <= 20; j++) kota.push(...simpangBerlampu(peta, i, j));
+  assert.ok(kota.length >= 30 && kota.length <= 200, `jumlah lampu di Bandar Lampung: ${kota.length}`);
+  assert.equal(new Set(kota.map((s) => s.key)).size, kota.length, 'ada simpang ganda');
+  for (const s of kota) {
+    assert.ok(s.arms.length >= 3 && s.garis > 8);
+    assert.ok(s.arms.filter((a) => a.cls <= 3).length >= 2 && s.arms.some((a) => a.cls <= 2));
+  }
+  for (let a = 0; a < kota.length; a++)
+    for (let b = a + 1; b < kota.length; b++) assert.ok(Math.hypot(kota[a].x - kota[b].x, kota[a].z - kota[b].z) >= 120, `lampu berdekatan: ${kota[a].key} ${kota[b].key}`);
+  assert.equal(simpangBerlampu(peta, 0, 0), simpangBerlampu(peta, 0, 0));
 });

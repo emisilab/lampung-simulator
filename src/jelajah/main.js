@@ -30,6 +30,7 @@ import { Cerita } from './cerita.js';
 import { Perahu } from './perahu.js';
 import { Jalanan } from './jalanan.js';
 import { Hiburan } from './hiburan.js';
+import { Lampu } from './lampu.js';
 import '../studio.css';
 import { MAKS_KENDARAAN, ramaiJalan, jumlahKendaraan, rugiSenggol } from './warga-aturan.js';
 import { menaraSiger, tuguGajah } from '../world/landmarks.js';
@@ -184,6 +185,7 @@ async function boot() {
   rig.yaw = pl.yaw;
   // Musik kendaraan, berteduh, dan hajatan dari mode cerita.
   const hiburan = (game.hiburan = new Hiburan(game, ui));
+  const lampu = (game.lampu = new Lampu(game));
 
   // ---------- Lalu lintas (lajur kiri) ----------
   // Seperti jalanan Lampung: sebagian besar motor, lalu angkot/mobil, truk, dan bus.
@@ -279,6 +281,8 @@ async function boot() {
         const maju = ox * Math.sin(facing) + oz * Math.cos(facing);
         if (maju > 0.3) target = Math.min(target, lajuAman(car.speed, maju - car.halfL - o.halfL, Math.abs(ox * Math.cos(facing) - oz * Math.sin(facing)) - car.halfW - o.halfW));
       }
+      // Berhenti di garis henti saat lampu merah (atau kuning bila masih sempat berhenti).
+      target = lampu.batas(car.mesh.position.x, car.mesh.position.z, facing, car.halfL, target);
       // Yang macet terlalu lama dan jauh dari pemain diganti supaya jalan tidak buntu.
       car.macet = car.v < 0.4 ? car.macet + dt : 0;
       if (car.macet > 12 && Math.hypot(dxp, dzp) > 60) {
@@ -595,6 +599,7 @@ async function boot() {
       state.jam = (state.jam + dt / 60) % 24; // satu jam game = satu menit nyata
       if (input.hit('KeyT')) state.jam = malam(state.jam) ? 7 : state.jam >= 16 ? 21 : 17.5;
       drive(dt);
+      lampu.update(dt);
       updateTrafficSemua(dt);
       warga.update(dt);
       if (input.hit('KeyK') && !pl.jalanKaki) {
