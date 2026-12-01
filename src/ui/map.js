@@ -133,7 +133,7 @@ export class GameMap {
     g.restore();
   }
 
-  drawMini(player, camYaw, target, route = null) {
+  drawMini(player, camYaw, target, route = null, hajatans = []) {
     const g = this.mini.getContext('2d');
     const S = this.mini.width, zoom = 5.4, R = S / 2;
     g.clearRect(0, 0, S, S);
@@ -166,13 +166,24 @@ export class GameMap {
       if (d > R - 9) { rx *= (R - 9) / d; ry *= (R - 9) / d; }
       return [R + rx, R + ry];
     };
+    // Penanda hajatan terdekat di peta kecil (dalam jangkauan ~450 m).
+    for (const hj of hajatans || []) {
+      if (Math.hypot(hj.x - player.pos.x, hj.z - player.pos.z) > 450) continue;
+      const [hx, hy] = place(hj.x, hj.z);
+      this.dot(g, hx, hy, 6, hj.musicActive ? '#e6399b' : '#8a6b8c');
+      g.fillStyle = '#fff3d6';
+      g.font = '800 9px "Avenir Next", sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('♪', hx, hy + 0.5);
+    }
     if (player.mode === 'foot' && player.motorDistance() > 6) this.dot(g, ...place(player.motor.position.x, player.motor.position.z), 4, '#4fa3ff');
     if (target) this.dot(g, ...place(target.x, target.z), 7, '#ffd23f');
     this.arrow(g, R, R, player.heading + Math.PI - camYaw + 0, 9);
   }
 
   // Peta besar interaktif: jalan lintas, jalan desa, sungai, gunung, 12 kota utama & 10 desa cabang.
-  full({ player, visited, questMarks, target, onTravel, onOpenPustaka, noTravel, graph, nav, route: activeRoute, onNav }) {
+  full({ player, visited, questMarks, target, onTravel, onOpenPustaka, noTravel, graph, nav, route: activeRoute, onNav, hajatans = [] }) {
     const canvas = h('canvas', { width: SIZE, height: SIZE, class: 'bigmap' });
     const g = canvas.getContext('2d');
     const nearest = PLACES.reduce((best, p) => {
@@ -293,6 +304,22 @@ export class GameMap {
         }
         this.dot(g, x, y, 5.6, mark === 'done' ? '#5ac46a' : mark === 'open' ? '#ffd23f' : visited.has(p.id) ? '#fff' : '#9a948c');
         text(p.name, x, y - 10);
+      }
+
+      // Hajatan hari ini (ikon musik magenta-emas).
+      for (const hj of hajatans || []) {
+        const hx = this.px(hj.x), hy = this.px(hj.z);
+        g.beginPath();
+        g.arc(hx, hy, 8.5, 0, Math.PI * 2);
+        g.fillStyle = hj.musicActive ? 'rgba(230, 57, 155, 0.28)' : 'rgba(138, 107, 140, 0.22)';
+        g.fill();
+        this.dot(g, hx, hy, 5.4, hj.musicActive ? '#e6399b' : '#8a6b8c');
+        g.fillStyle = '#fff3d6';
+        g.font = '800 8.5px "Avenir Next", sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText('♪', hx, hy + 0.5);
+        g.textBaseline = 'alphabetic';
       }
 
       if (target) {
@@ -476,7 +503,7 @@ export class GameMap {
       infoCard,
       tabBar,
       buttonsEl,
-      h('p', { class: 'legend' }, 'Garis emas tebal: Jalan Lintas · Garis tipis: Jalan Desa · Belah ketupat oranye: Desa/Wisata · Kuning: misi · Hijau: selesai · Biru: dermaga · Kotak biru: pintu masuk · Garis biru: rute · Merah: rusak parah'));
+      h('p', { class: 'legend' }, 'Garis emas tebal: Jalan Lintas · Garis tipis: Jalan Desa · Belah ketupat oranye: Desa/Wisata · Pink ♪: Hajatan Remix Lampung · Kuning: misi · Hijau: selesai · Biru: dermaga · Garis biru: rute · Merah: rusak parah'));
     return h('div', { class: 'mapwrap' }, canvas, list);
   }
 }

@@ -16,13 +16,13 @@ function raincoat(holder, rider, show, color) {
   if (holder.coat) holder.coat.visible = show;
 }
 
-export function updateAtmosphere(dt, { effects, player, life, weather, world, throttle = 0 }) {
+export function updateAtmosphere(dt, { effects, player, life, weather, world, throttle = 0, sheltered = false }) {
   const wet = weather.wet, dry = DRY[weather.season] ?? 0.5, raining = weather.rain > 0.35;
   const p = player.pos;
   const riding = player.mode === 'motor';
 
-  // Jas hujan hanya untuk kendaraan terbuka.
-  raincoat(player, player.model, riding && player.spec.twoWheel && raining, player.ponchoColor ?? PONCHOS[0]);
+  // Jas hujan hanya untuk kendaraan terbuka saat kehujanan (dilepas otomatis ketika berteduh di bawah atap).
+  raincoat(player, player.model, riding && player.spec.twoWheel && raining && !sheltered, player.ponchoColor ?? PONCHOS[0]);
 
   if (riding) {
     const base = {

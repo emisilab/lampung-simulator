@@ -2,6 +2,7 @@ const KEY = 'lampung-simulator-save-v1';
 
 import { timeName } from './modes.js';
 import { defaultCharacter, normalizeCharacter, MAX_WARDROBE } from './character.js';
+import { DEFAULT_RIDE_MUSIC, DEFAULT_MUSIC_SOURCE, normalizeRideMusic, normalizeMusicSource } from '../core/music.js';
 
 // Naikkan bila ukuran dunia berubah: posisi dan koin lama jadi tidak berlaku.
 export const MAP_VERSION = 2;
@@ -11,7 +12,7 @@ export function freshState() {
     stage: 'intro', // intro -> bekal -> bebas
     start: 'rumah', journey: null, journeysDone: [], nav: null, // titik mulai, misi perjalanan, dan tujuan rute di peta
     done: [], active: null, money: 25000, items: [], coins: [], pantun: [], visited: ['balam'], quizSolved: [],
-    hat: null, hats: [], pos: null, hour: 7.2, photos: 0, playSeconds: 0,
+    hat: null, hats: [], pos: null, hour: 7.2, day: 0, hajatanSeed: 412, photos: 0, playSeconds: 0,
     tire: 100,
     fuel: 100,
     rep: 50, // nama baik, 0-100: turun kalau merampas, naik kalau meminjam dan menolong
@@ -21,7 +22,7 @@ export function freshState() {
     character: defaultCharacter(),
     wardrobe: [], // hingga 3 slot gaya & atribut tersimpan
     map: MAP_VERSION,
-    settings: { music: true, sfx: true, voice: true, autoNext: true, quality: 'tinggi', level: 'menengah', season: 'pancaroba', time: 'berjalan', weather: 'otomatis', begal: true },
+    settings: { music: true, sfx: true, voice: true, autoNext: true, quality: 'tinggi', level: 'menengah', season: 'pancaroba', time: 'berjalan', weather: 'otomatis', begal: true, rideMusic: DEFAULT_RIDE_MUSIC, musicSource: DEFAULT_MUSIC_SOURCE, customMusicUrl: '' },
   };
 }
 
@@ -32,6 +33,11 @@ export function load(storage = globalThis.localStorage) {
     const base = freshState();
     const data = JSON.parse(raw);
     const state = { ...base, ...data, settings: { ...base.settings, ...data.settings } };
+    state.settings.rideMusic = normalizeRideMusic(state.settings.rideMusic);
+    state.settings.musicSource = normalizeMusicSource(state.settings.musicSource);
+    state.settings.customMusicUrl = typeof state.settings.customMusicUrl === 'string' ? state.settings.customMusicUrl.slice(0, 300) : '';
+    state.day = Number.isFinite(data.day) && data.day >= 0 ? Math.floor(data.day) : 0;
+    state.hajatanSeed = Number.isFinite(data.hajatanSeed) && data.hajatanSeed > 0 ? Math.floor(data.hajatanSeed) : base.hajatanSeed;
     state.homes ||= {};
     state.character = normalizeCharacter(data.character, state);
     state.hat = state.character.look.hat;

@@ -45,13 +45,15 @@ function rainStreaks() {
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('end', new THREE.BufferAttribute(end, 1));
   // Gerak hujan dihitung di kartu grafis, hampir tanpa beban prosesor.
+  // Saat pemain berteduh di bawah atap, uClearRadius mengosongkan tetesan tepat di atas kepala.
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 } },
-    vertexShader: `attribute float end; uniform float uTime; void main(){
+    uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 }, uClearRadius: { value: 0 } },
+    vertexShader: `attribute float end; uniform float uTime; uniform float uClearRadius; varying float vFade; void main(){
       vec3 p = position; p.y = mod(position.y - uTime * 34.0, 30.0) - 8.0 + end * 1.15; p.x += end * 0.14;
+      vFade = uClearRadius > 0.1 ? smoothstep(uClearRadius * 0.65, uClearRadius + 1.6, length(position.xz)) : 1.0;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
-    fragmentShader: 'uniform float uAlpha; void main(){ gl_FragColor = vec4(0.78, 0.86, 0.95, uAlpha); }',
+    fragmentShader: 'uniform float uAlpha; varying float vFade; void main(){ float a = uAlpha * vFade; if (a < 0.01) discard; gl_FragColor = vec4(0.78, 0.86, 0.95, a); }',
   });
   const lines = new THREE.LineSegments(geo, mat);
   lines.frustumCulled = false;
@@ -97,7 +99,7 @@ export class Weather {
 
   // Dipanggil setiap frame sesudah sky.update.
   // local: { climate, hills } untuk peta yang tidak memakai tempat mode cerita (mode Jelajah).
-  update(dt, { camera, player, hour, scene, baseFog, onThunder, running = true, local = null }) {
+  update(dt, { camera, player, hour, scene, baseFog, onThunder, running = true, local = null, sheltered = false }) {
     this.time += dt;
     const cfg = seasonConfig(this.season);
     this.climate = local ? local.climate : nearestClimateProfile(player.pos.x, player.pos.z, PLACES);
@@ -136,7 +138,8 @@ export class Weather {
     if (this.streaks.visible) {
       this.streaks.position.copy(camera.position);
       this.streaks.material.uniforms.uTime.value = this.time;
-      this.streaks.material.uniforms.uAlpha.value = this.rain * 0.42;
+      this.streaks.material.uniforms.uAlpha.value = this.rain * (sheltered ? 0.34 : 0.42);
+      this.streaks.material.uniforms.uClearRadius.value = sheltered ? 4.4 : 0;
     }
     if (this.rain > 0.75 && (this.thunder -= dt) <= 0) {
       this.thunder = 14 + Math.random() * 30;
@@ -165,6 +168,15 @@ export class Weather {
     if (this.mode === 'otomatis') return;
     const sky = SKIES[this.mode];
     Object.assign(this, { kind: this.mode, rain: sky.rain, cloud: sky.cloud, mist: sky.mist, wet: sky.wet });
+  }
+
+  // Dipakai saat pemain berteduh dan memilih menunggu sampai hujan reda.
+  clearRain() {
+    if (this.mode === 'hujan' || this.mode === 'gerimis') this.mode = 'otomatis';
+    this.set('cerah', 150 + Math.random() * 90);
+    this.rain = 0;
+    this.cloud = 0.22;
+    this.wet = Math.min(this.wet, 0.3);
   }
 
   get label() {

@@ -111,7 +111,7 @@
 .kb-pill.active, .kb-pill.active:hover:not(:disabled) { background: var(--merah); color: var(--krem); border-color: var(--emas); }
 
 /* Cerita: daftar misi, perjalanan, minigame, foto, dan akhir cerita. */
-#polaroid { position: fixed; right: 28px; bottom: 70px; width: 270px; background: #fbf7ee; padding: 10px 10px 8px; transform: rotate(4deg); box-shadow: 0 12px 30px rgba(0,0,0,.4); color: var(--tinta); text-align: center; font-weight: 700; opacity: 0; pointer-events: none; }
+#polaroid { position: fixed; right: 28px; bottom: 116px; width: 270px; background: #fbf7ee; padding: 10px 10px 8px; transform: rotate(4deg); box-shadow: 0 12px 30px rgba(0,0,0,.4); color: var(--tinta); text-align: center; font-weight: 700; opacity: 0; pointer-events: none; }
 #polaroid img { width: 100%; display: block; margin-bottom: 6px; }
 #polaroid.play { animation: polaroid 4s ease forwards; }
 @keyframes polaroid { 0% { opacity: 0; transform: translateY(40px) rotate(0); } 10%, 85% { opacity: 1; transform: rotate(4deg); } 100% { opacity: 0; } }

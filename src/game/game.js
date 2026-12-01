@@ -2,7 +2,7 @@
 import { Solids } from '../actors/solids.js';
 import { clampRep } from './vehicle-rules.js';
 import * as THREE from 'three';
-import { person, animatePerson, talkPerson, elephant, animateElephant, box, ball, cone, cyl, group, mat, bake } from '../world/models.js';
+import { person, animatePerson, talkPerson, sit, elephant, animateElephant, box, ball, cone, cyl, group, mat, bake } from '../world/models.js';
 import { label } from '../world/landmarks.js';
 import { PLACES, VILLAGES, place, ISLANDS } from '../world/geo.js';
 import { buildGraph, findRoute, departure, routeText } from '../world/route.js';
@@ -18,6 +18,16 @@ import { Street } from './street.js';
 import { Rides } from './rides.js';
 import { Crew } from './crew.js';
 import { Homes } from './homes.js';
+import { Hajatan } from './hajatan.js';
+import { nextTrackId, trackById, normalizeRideMusic, normalizeMusicSource, parseMusicUrl } from '../core/music.js';
+import {
+  SHELTER_ZONES,
+  isRaining,
+  findShelterAt,
+  nearestShelterInfo,
+  stepPlayerWetness,
+} from './shelter-rules.js';
+import { compass, distanceWords } from './npc-rules.js';
 import { chatAgent, greetingFor, rapportOf } from './folk.js';
 import { STALLS } from './local-rules.js';
 import { priced } from './street-rules.js';
@@ -28,8 +38,8 @@ import { rng, angleDamp, clamp } from '../core/math.js';
 export const rupiah = (n) => 'Rp' + n.toLocaleString('id-ID');
 
 export class Game {
-  constructor({ world, scene, player, rig, life, ui, audio, voice, map, state, persist, snapshot }) {
-    Object.assign(this, { world, scene, player, rig, life, ui, audio, voice, map, state, persist, snapshot });
+  constructor({ world, scene, player, rig, life, weather = null, ui, audio, voice, map, state, persist, snapshot }) {
+    Object.assign(this, { world, scene, player, rig, life, weather, ui, audio, voice, map, state, persist, snapshot });
     this.greetCooldown = 8;
     this.partner = null; // model karakter yang sedang diajak bicara
     this.talker = null;
@@ -70,6 +80,19 @@ export class Game {
     this.crew = new Crew(this);
     this.rides = new Rides(this);
     this.homes = new Homes(this);
+    this.hajatan = new Hajatan(this);
+    this.musicTipShown = false;
+    this.shelter = null;
+    this.playerWetness = 0;
+    this.shelteringSit = false;
+    this.rainTipShown = false;
+    this.shelterGrid = new Map();
+    for (const it of this.world.settlement.items) {
+      if (!SHELTER_ZONES[it.type]) continue;
+      const k = `${Math.floor(it.x / 64)},${Math.floor(it.z / 64)}`;
+      if (!this.shelterGrid.has(k)) this.shelterGrid.set(k, []);
+      this.shelterGrid.get(k).push(it);
+    }
     this.solids = new Solids({
       player, life: this.life, world: this.world,
       parked: () => this.rides.fleet.parked,
@@ -580,6 +603,190 @@ export class Game {
     this.persist();
   }
 
+  setRideMusic(id, { silent = false } = {}) {
+    const clean = normalizeRideMusic(id);
+    this.state.settings.rideMusic = clean;
+    if (clean !== 'mati' && !this.state.settings.music) {
+      this.state.settings.music = true;
+      this.audio.setMusic(true);
+    }
+    this.audio.setRideMusic(clean);
+    this.persist();
+    if (!silent) {
+      const t = trackById(clean);
+      const suffix = this.player.mode === 'foot' && clean !== 'mati' ? ' (otomatis diputar saat naik kendaraan)' : '';
+      this.ui.toast(`♪ Musik kendaraan: ${t.name}${suffix}`, clean === 'mati' ? '' : 'good');
+    }
+  }
+
+  cycleRideMusic(dir = 1) {
+    const next = nextTrackId(this.state.settings.rideMusic, dir);
+    this.setRideMusic(next);
+  }
+
+  setMusicSource(src) {
+    const clean = normalizeMusicSource(src);
+    this.state.settings.musicSource = clean;
+    this.audio.setMusicSource(clean);
+    this.persist();
+    this.ui.toast(clean === 'online' ? 'Sumber musik: Online asli (YouTube / Radio Live).' : 'Sumber musik: Offline (sintesis bawaan).', 'good');
+  }
+
+  setCustomMusicUrl(url) {
+    const parsed = parseMusicUrl(url);
+    if (!parsed) return false;
+    this.state.settings.customMusicUrl = String(url).trim();
+    this.state.settings.musicSource = 'online';
+    this.state.settings.rideMusic = 'kustom';
+    if (!this.state.settings.music) {
+      this.state.settings.music = true;
+      this.audio.setMusic(true);
+    }
+    this.audio.setMusicSource('online');
+    this.audio.setCustomMusicUrl(this.state.settings.customMusicUrl);
+    this.audio.setRideMusic('kustom');
+    this.persist();
+    this.ui.toast('♪ Memutar tautan musik pilihanmu!', 'good');
+    return true;
+  }
+
+  onBoardVehicle() {
+    if (this.musicTipShown) return;
+    this.musicTipShown = true;
+    const t = trackById(this.state.settings.rideMusic);
+    this.ui.toast(`♪ Musik kendaraan: ${t.name}. Tekan V untuk pilih lagu (Remix Lampung online / link sendiri) atau X untuk ganti cepat.`, 'fact');
+  }
+
+  // ---------- Berteduh saat hujan ----------
+  nearbyShelterBuildings(pos, radius = 2) {
+    const out = [];
+    const ci = Math.floor(pos.x / 64), cj = Math.floor(pos.z / 64);
+    for (let a = ci - radius; a <= ci + radius; a++) {
+      for (let b = cj - radius; b <= cj + radius; b++) {
+        const list = this.shelterGrid.get(`${a},${b}`);
+        if (list) out.push(...list);
+      }
+    }
+    return out;
+  }
+
+  updateShelter(dt) {
+    const pl = this.player;
+    const rain = pl.rain || 0;
+    const raining = isRaining(rain);
+    const closedVehicleName = pl.mode === 'motor' && pl.spec?.closed ? pl.spec.name : null;
+    const prev = this.shelter;
+    this.shelter = findShelterAt(pl.pos, {
+      buildings: this.nearbyShelterBuildings(pl.pos, 1),
+      shops: this.world.shops || [],
+      hajatans: this.hajatan?.venues || [],
+      indoors: pl.indoors,
+      closedVehicleName,
+    });
+    const hasPoncho = pl.mode === 'motor' && pl.spec?.twoWheel && rain > 0.35 && !this.shelter;
+    this.playerWetness = stepPlayerWetness(this.playerWetness, dt, { rain, sheltered: !!this.shelter, hasPoncho });
+
+    if (raining && !this.rainTipShown && !this.ui.busy) {
+      this.rainTipShown = true;
+      this.ui.toast(
+        this.shelter
+          ? `Hujan turun! Untung kamu sedang berteduh di ${this.shelter.name}. Tekan U untuk duduk santai / tunggu reda.`
+          : 'Hujan turun! Warga pada neduh — cari warung, saung, pos ronda, SPBU, atau tenda hajatan, lalu tekan U untuk berteduh.',
+        'fact',
+      );
+    }
+    if (!raining) {
+      this.rainTipShown = false;
+      this.shelteringSit = false;
+    }
+    if (raining && this.shelter && !prev && !this.ui.busy && !closedVehicleName) {
+      this.ui.toast(`☂ Berteduh di ${this.shelter.name}. Tekan U untuk duduk santai atau tunggu hujan reda.`, 'good');
+    }
+
+    // Jika pemain sedang duduk santai berteduh, hentikan bila bergerak, naik kendaraan, atau keluar atap.
+    if (this.shelteringSit) {
+      if (pl.mode !== 'foot' || Math.abs(pl.speed) > 0.45 || !this.shelter) {
+        this.shelteringSit = false;
+      } else {
+        sit(pl.model);
+        pl.model.position.y = pl.pos.y - 0.25;
+      }
+    }
+  }
+
+  waitForRainClear() {
+    if (!this.weather) return;
+    this.weather.clearRain();
+    if (this.state.settings.weather === 'hujan' || this.state.settings.weather === 'gerimis') {
+      this.state.settings.weather = 'otomatis';
+    }
+    this.state.hour = (this.state.hour + 0.55) % 24;
+    this.playerWetness = 0;
+    this.shelteringSit = false;
+    this.player.boost = Math.max(this.player.boost, 25);
+    this.audio.play('ok');
+    this.persist();
+    this.ui.close();
+    this.ui.banner('Hujan Sudah Reda', 'Udara sejuk habis hujan · siap lanjut keliling Lampung');
+    this.ui.toast('Selesai berteduh! Badan kering dan segar (+tenaga 25 detik).', 'good');
+  }
+
+  openShelterMenu() {
+    const pl = this.player;
+    const rain = pl.rain || 0;
+    const raining = isRaining(rain);
+    if (!this.shelter) {
+      const near = nearestShelterInfo(pl.pos, {
+        buildings: this.nearbyShelterBuildings(pl.pos, 4),
+        shops: this.world.shops || [],
+        hajatans: this.hajatan?.venues || [],
+      }, 260);
+      if (near) {
+        const dir = compass(near.x - pl.pos.x, near.z - pl.pos.z);
+        const distTxt = distanceWords(near.dist);
+        this.ui.toast(
+          raining
+            ? `Kamu masih kehujanan! Tempat neduh terdekat: ${near.name} (${distTxt} ke arah ${dir}).`
+            : `Tempat berteduh terdekat: ${near.name} (${distTxt} ke arah ${dir}).`,
+          'fact',
+        );
+      } else {
+        this.ui.toast('Belum ada bangunan berteduh di dekat sini. Cari warung, saung, SPBU, atau kampung terdekat.');
+      }
+      return;
+    }
+
+    const sh = this.shelter;
+    const body = h('div', { class: 'shelter-panel' },
+      h('p', { class: 'shelter-loc' }, `☂ ${sh.name}`),
+      h('p', {}, raining
+        ? (this.playerWetness > 0.35
+          ? 'Lumayan basah kena hujan tadi. Enaknya duduk neduh sebentar sambil dengar rintik hujan di atap dan warga sekitar ngobrol.'
+          : 'Di bawah atap sini aman dari hujan. Warga sekitar juga ikut neduh sambil nunggu reda.')
+        : 'Cuaca sedang tidak hujan, tapi kamu tetap boleh duduk istirahat sebentar di sini.'),
+      h('div', { class: 'menu' },
+        pl.mode === 'foot' && h('button', {
+          type: 'button',
+          class: !raining ? 'big' : '',
+          onclick: () => {
+            this.shelteringSit = !this.shelteringSit;
+            this.ui.close();
+            this.ui.toast(this.shelteringSit ? `Duduk santai berteduh di ${sh.name}. Gerak (WASD) untuk berdiri lagi.` : 'Berdiri lagi, siap jalan.');
+          },
+        }, this.shelteringSit ? 'Berdiri lagi' : 'Duduk santai berteduh di sini'),
+        raining && h('button', {
+          type: 'button',
+          class: 'big',
+          onclick: () => this.waitForRainClear(),
+        }, 'Tunggu sampai hujan reda (+30 menit)'),
+        h('button', { type: 'button', onclick: () => this.ui.close() }, 'Lanjut jalan'),
+      ),
+    );
+    this.ui.open(this.ui.panel(raining ? 'Berteduh dari Hujan' : 'Istirahat di Bawah Atap', body), {
+      onKey: (c) => ['Escape', 'KeyU', 'KeyE'].includes(c) && this.ui.close(),
+    });
+  }
+
   setNav(id) {
     this.state.nav = id ? { id } : null;
     this.routeAge = 0;
@@ -727,6 +934,9 @@ export class Game {
         const ride = this.rides.rideActions();
         if (ride) out.push(ride);
       }
+      if (!out.some((a) => a[0] === 'E') && Math.abs(pl.speed) < 3 && isRaining(pl.rain) && this.shelter) {
+        out.push(['E', `Berteduh di ${this.shelter.name}`, () => this.openShelterMenu()]);
+      }
       return out;
     }
     const npc = this.npcs.find((n) => close(n.x, n.z, 3));
@@ -740,12 +950,15 @@ export class Game {
       const dock = this.world.docks.find((d) => close(d.x + d.dx * 16, d.z + d.dz * 16, 13));
       const folk = this.life.nearestFolk(p, 3);
       const home = this.homes.action();
+      const hajatanAct = this.hajatan.action();
       const folkD = folk ? Math.hypot(folk.mesh.position.x - p.x, folk.mesh.position.z - p.z) : Infinity;
       if (out.length) { /* aksi jalanan sudah mengisi tombol E */ } else if (shop) out.push(['E', `Jajan di ${shop.name}`, () => this.openShop(shop)]);
-      else if (dock) out.push(['E', `Naik perahu (${dock.name})`, () => { pl.board(dock); this.rig.yaw = pl.heading; this.audio.play('splash'); }]);
+      else if (dock) out.push(['E', `Naik perahu (${dock.name})`, () => { pl.board(dock); this.rig.yaw = pl.heading; this.audio.play('splash'); this.onBoardVehicle(); }]);
+      else if (hajatanAct) out.push(hajatanAct);
       else if (this.nearStall(p)) out.push(this.stallAction(this.nearStall(p)));
       else if (home && home.dist <= folkD) out.push(home.act);
       else if (folk) out.push(['E', `Ngobrol dengan ${rapportOf(this.state, folk) ? folk.p.name : folk.p.title.toLowerCase()}`, () => this.chatFolk(folk)]);
+      else if (isRaining(pl.rain) && this.shelter) out.push(['E', `Berteduh di ${this.shelter.name}`, () => this.openShelterMenu()]);
     }
     out.push(...this.rides.footActions());
     if (pl.motorDistance() < 2.7) out.push(['F', 'Naik Si Jalu', () => this.rides.board(pl.jalu)]);
@@ -835,10 +1048,13 @@ export class Game {
     this.animateSpeech(dt, time);
     this.street.update(dt);
     this.homes.update(dt);
+    this.hajatan.update(dt, time);
+    this.updateShelter(dt);
     this.life.crowd.update(dt, {
       player: pl, hour: this.state.hour, wet: pl.wet, rain: pl.rain || 0, time, busy: this.ui.busy, rough: pl.surface >= 2,
       rapport: (id) => this.state.rapport?.[id] || 0,
       extras: this.homes.taggables(),
+      hajatans: this.hajatan.venues,
     });
     this.rides.update(dt);
     this.solids.update(dt);
