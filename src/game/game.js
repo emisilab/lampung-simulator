@@ -2,13 +2,14 @@
 import { Solids } from '../actors/solids.js';
 import { clampRep } from './vehicle-rules.js';
 import * as THREE from 'three';
-import { person, animatePerson, talkPerson, sit, elephant, animateElephant, box, ball, cone, cyl, group, mat, bake } from '../world/models.js';
+import { person, animatePerson, talkPerson, elephant, animateElephant, box, ball, cone, cyl, group, mat, bake } from '../world/models.js';
 import { label } from '../world/landmarks.js';
 import { PLACES, VILLAGES, place, ISLANDS } from '../world/geo.js';
 import { buildGraph, findRoute, departure, routeText } from '../world/route.js';
 import { pointOf, journeyById, journeyTarget, advanceJourney, reached, DISCLAIMER } from './journeys.js';
 import { QUESTS, INTRO, FINALE, TAMONG_HINTS, PANTUN, SHOP_ITEMS, WARUNG_GOSSIP, PARKING_LINES, NOT_YET, RESUME_ASK, ALL_DONE, AFTER_END } from './content.js';
 import * as T from './talk.js';
+import { converse, riddle } from './converse.js';
 import { MINIGAMES } from '../ui/minigames.js';
 import { h } from '../ui/ui.js';
 import { Splashes } from '../world/potholes.js';
@@ -18,18 +19,11 @@ import { Rides } from './rides.js';
 import { Crew } from './crew.js';
 import { Homes } from './homes.js';
 import { Hajatan } from './hajatan.js';
-import { nextTrackId, trackById, normalizeRideMusic, normalizeMusicSource, parseMusicUrl } from '../core/music.js';
-import {
-  SHELTER_ZONES,
-  isRaining,
-  findShelterAt,
-  nearestShelterInfo,
-  stepPlayerWetness,
-} from './shelter-rules.js';
-import { compass, distanceWords } from './npc-rules.js';
+import { trackById } from '../core/music.js';
+import { musikAksi, teduhAksi } from './aksi-bersama.js';
+import { SHELTER_ZONES, isRaining } from './shelter-rules.js';
 import { chatAgent, greetingFor, rapportOf } from './folk.js';
 import { STALLS } from './local-rules.js';
-import { ASK } from './talk-npc.js';
 import { priced } from './street-rules.js';
 import { placeProfile, ZONE_FACTS } from '../data/lampung-kb.js';
 import { statBudget, hatDefaultHex, normalizeCharacter } from './character.js';
@@ -308,53 +302,21 @@ export class Game {
   }
 
   // ---------- Ngobrol ----------
-  async converse({ name, as = name, greet, answers, model, extra = [] }) {
-    this.partner = model;
-    const opts = { as };
-    let first = true;
-    for (;;) {
-      const options = [
-        ...extra,
-        { label: T.TOPIC_ASK.daerah, value: 'daerah' },
-        { label: T.TOPIC_ASK.jalan, value: 'jalan' },
-        answers.pribadi && { label: answers.pribadi()[0], value: 'pribadi' },
-        { label: T.RIDDLE_ASK, value: 'tebak' },
-        { label: T.BYE_ME, value: 'pamit' },
-      ].filter(Boolean);
-      const pick = await this.ui.choice(name, greet, options, { ...opts, silent: !first });
-      first = false;
-      if (pick === null) return;
-      if (pick === 'pamit') {
-        const bye = T.BYE[Math.floor(Math.random() * T.BYE.length)];
-        return this.ui.dialog([[T.ME, T.BYE_ME], [name, bye, as]]);
-      }
-      if (pick === 'tebak') await this.riddle(name, as);
-      else if (pick === 'pribadi') {
-        const [ask, reply] = answers.pribadi();
-        await this.ui.dialog([[T.ME, ask], [name, reply, as]]);
-      } else if (answers[pick]) await this.ui.dialog([[T.ME, ASK[pick] || T.TOPIC_ASK[pick]], [name, answers[pick](), as]]);
-      else return pick;
-    }
+  converse(opts) {
+    this.partner = opts.model;
+    return converse({ ui: this.ui, tebak: (name, as) => this.riddle(name, as) }, opts);
   }
 
-  async riddle(name, as) {
-    const i = (this.state.riddleAt || 0) % T.RIDDLES.length;
-    const r = T.RIDDLES[i];
-    await this.ui.dialog([[T.ME, T.RIDDLE_ASK], [name, r.ask, as]]);
-    const pick = await this.ui.choice(name, r.ask, r.options.map((label, value) => ({ label, value })), { as, silent: true });
-    if (pick === null) return;
-    this.state.riddleAt = i + 1;
-    const right = pick === r.answer;
-    const solved = (this.state.solved ||= []);
-    if (right && !solved.includes(i)) {
-      solved.push(i);
-      const prize = Math.round((2000 * (this.player.mods?.rewardMul ?? 1)) / 100) * 100;
-      this.state.money += prize;
-      this.audio.play('coin');
-      this.ui.toast(`Tebakan benar: +${rupiah(prize)}`, 'good');
-    }
-    this.persist();
-    await this.ui.dialog([[name, right ? T.RIDDLE_RIGHT : T.RIDDLE_WRONG, as], [name, r.punch, as]]);
+  riddle(name, as) {
+    return riddle({
+      ui: this.ui, state: this.state, simpan: () => this.persist(),
+      menang: (hadiah) => {
+        const prize = Math.round((hadiah * (this.player.mods?.rewardMul ?? 1)) / 100) * 100;
+        this.state.money += prize;
+        this.audio.play('coin');
+        this.ui.toast(`Tebakan benar: +${rupiah(prize)}`, 'good');
+      },
+    }, name, as);
   }
 
   chatNpc(npc) {
@@ -635,60 +597,6 @@ export class Game {
     this.persist();
   }
 
-  setRideMusic(id, { silent = false } = {}) {
-    const clean = normalizeRideMusic(id);
-    this.state.settings.rideMusic = clean;
-    if (clean !== 'mati' && !this.state.settings.music) {
-      this.state.settings.music = true;
-      this.audio.setMusic(true);
-    }
-    this.audio.setRideMusic(clean);
-    this.persist();
-    if (!silent) {
-      const t = trackById(clean);
-      const suffix = this.player.mode === 'foot' && clean !== 'mati' ? ' (otomatis diputar saat naik kendaraan)' : '';
-      this.ui.toast(`♪ Musik kendaraan: ${t.name}${suffix}`, clean === 'mati' ? '' : 'good');
-    }
-  }
-
-  cycleRideMusic(dir = 1) {
-    const next = nextTrackId(this.state.settings.rideMusic, dir);
-    this.setRideMusic(next);
-  }
-
-  setMusicSource(src) {
-    const clean = normalizeMusicSource(src);
-    this.state.settings.musicSource = clean;
-    this.audio.setMusicSource(clean);
-    this.persist();
-    this.ui.toast(clean === 'online' ? 'Sumber musik: Online asli (YouTube / Radio Live).' : 'Sumber musik: Offline (sintesis bawaan).', 'good');
-  }
-
-  setCustomMusicUrl(url) {
-    const parsed = parseMusicUrl(url);
-    if (!parsed) return false;
-    this.state.settings.customMusicUrl = String(url).trim();
-    this.state.settings.musicSource = 'online';
-    this.state.settings.rideMusic = 'kustom';
-    if (!this.state.settings.music) {
-      this.state.settings.music = true;
-      this.audio.setMusic(true);
-    }
-    this.audio.setMusicSource('online');
-    this.audio.setCustomMusicUrl(this.state.settings.customMusicUrl);
-    this.audio.setRideMusic('kustom');
-    this.persist();
-    this.ui.toast('♪ Memutar tautan musik pilihanmu!', 'good');
-    return true;
-  }
-
-  onBoardVehicle() {
-    if (this.musicTipShown) return;
-    this.musicTipShown = true;
-    const t = trackById(this.state.settings.rideMusic);
-    this.ui.toast(`♪ Musik kendaraan: ${t.name}. Tekan V untuk pilih lagu (Remix Lampung online / link sendiri) atau X untuk ganti cepat.`, 'fact');
-  }
-
   // ---------- Berteduh saat hujan ----------
   nearbyShelterBuildings(pos, radius = 2) {
     const out = [];
@@ -700,123 +608,6 @@ export class Game {
       }
     }
     return out;
-  }
-
-  updateShelter(dt) {
-    const pl = this.player;
-    const rain = pl.rain || 0;
-    const raining = isRaining(rain);
-    const closedVehicleName = pl.mode === 'motor' && pl.spec?.closed ? pl.spec.name : null;
-    const prev = this.shelter;
-    this.shelter = findShelterAt(pl.pos, {
-      buildings: this.nearbyShelterBuildings(pl.pos, 1),
-      shops: this.world.shops || [],
-      hajatans: this.hajatan?.venues || [],
-      indoors: pl.indoors,
-      closedVehicleName,
-    });
-    const hasPoncho = pl.mode === 'motor' && pl.spec?.twoWheel && rain > 0.35 && !this.shelter;
-    this.playerWetness = stepPlayerWetness(this.playerWetness, dt, { rain, sheltered: !!this.shelter, hasPoncho });
-
-    if (raining && !this.rainTipShown && !this.ui.busy) {
-      this.rainTipShown = true;
-      this.ui.toast(
-        this.shelter
-          ? `Hujan turun! Untung kamu sedang berteduh di ${this.shelter.name}. Tekan U untuk duduk santai / tunggu reda.`
-          : 'Hujan turun! Warga pada neduh — cari warung, saung, pos ronda, SPBU, atau tenda hajatan, lalu tekan U untuk berteduh.',
-        'fact',
-      );
-    }
-    if (!raining) {
-      this.rainTipShown = false;
-      this.shelteringSit = false;
-    }
-    if (raining && this.shelter && !prev && !this.ui.busy && !closedVehicleName) {
-      this.ui.toast(`☂ Berteduh di ${this.shelter.name}. Tekan U untuk duduk santai atau tunggu hujan reda.`, 'good');
-    }
-
-    // Jika pemain sedang duduk santai berteduh, hentikan bila bergerak, naik kendaraan, atau keluar atap.
-    if (this.shelteringSit) {
-      if (pl.mode !== 'foot' || Math.abs(pl.speed) > 0.45 || !this.shelter) {
-        this.shelteringSit = false;
-      } else {
-        sit(pl.model);
-        pl.model.position.y = pl.pos.y - 0.25;
-      }
-    }
-  }
-
-  waitForRainClear() {
-    if (!this.weather) return;
-    this.weather.clearRain();
-    if (this.state.settings.weather === 'hujan' || this.state.settings.weather === 'gerimis') {
-      this.state.settings.weather = 'otomatis';
-    }
-    this.state.hour = (this.state.hour + 0.55) % 24;
-    this.playerWetness = 0;
-    this.shelteringSit = false;
-    this.player.boost = Math.max(this.player.boost, 25);
-    this.audio.play('ok');
-    this.persist();
-    this.ui.close();
-    this.ui.banner('Hujan Sudah Reda', 'Udara sejuk habis hujan · siap lanjut keliling Lampung');
-    this.ui.toast('Selesai berteduh! Badan kering dan segar (+tenaga 25 detik).', 'good');
-  }
-
-  openShelterMenu() {
-    const pl = this.player;
-    const rain = pl.rain || 0;
-    const raining = isRaining(rain);
-    if (!this.shelter) {
-      const near = nearestShelterInfo(pl.pos, {
-        buildings: this.nearbyShelterBuildings(pl.pos, 4),
-        shops: this.world.shops || [],
-        hajatans: this.hajatan?.venues || [],
-      }, 260);
-      if (near) {
-        const dir = compass(near.x - pl.pos.x, near.z - pl.pos.z);
-        const distTxt = distanceWords(near.dist);
-        this.ui.toast(
-          raining
-            ? `Kamu masih kehujanan! Tempat neduh terdekat: ${near.name} (${distTxt} ke arah ${dir}).`
-            : `Tempat berteduh terdekat: ${near.name} (${distTxt} ke arah ${dir}).`,
-          'fact',
-        );
-      } else {
-        this.ui.toast('Belum ada bangunan berteduh di dekat sini. Cari warung, saung, SPBU, atau kampung terdekat.');
-      }
-      return;
-    }
-
-    const sh = this.shelter;
-    const body = h('div', { class: 'shelter-panel' },
-      h('p', { class: 'shelter-loc' }, `☂ ${sh.name}`),
-      h('p', {}, raining
-        ? (this.playerWetness > 0.35
-          ? 'Lumayan basah kena hujan tadi. Enaknya duduk neduh sebentar sambil dengar rintik hujan di atap dan warga sekitar ngobrol.'
-          : 'Di bawah atap sini aman dari hujan. Warga sekitar juga ikut neduh sambil nunggu reda.')
-        : 'Cuaca sedang tidak hujan, tapi kamu tetap boleh duduk istirahat sebentar di sini.'),
-      h('div', { class: 'menu' },
-        pl.mode === 'foot' && h('button', {
-          type: 'button',
-          class: !raining ? 'big' : '',
-          onclick: () => {
-            this.shelteringSit = !this.shelteringSit;
-            this.ui.close();
-            this.ui.toast(this.shelteringSit ? `Duduk santai berteduh di ${sh.name}. Gerak (WASD) untuk berdiri lagi.` : 'Berdiri lagi, siap jalan.');
-          },
-        }, this.shelteringSit ? 'Berdiri lagi' : 'Duduk santai berteduh di sini'),
-        raining && h('button', {
-          type: 'button',
-          class: 'big',
-          onclick: () => this.waitForRainClear(),
-        }, 'Tunggu sampai hujan reda (+30 menit)'),
-        h('button', { type: 'button', onclick: () => this.ui.close() }, 'Lanjut jalan'),
-      ),
-    );
-    this.ui.open(this.ui.panel(raining ? 'Berteduh dari Hujan' : 'Istirahat di Bawah Atap', body), {
-      onKey: (c) => ['Escape', 'KeyU', 'KeyE'].includes(c) && this.ui.close(),
-    });
   }
 
   setNav(id) {
@@ -1444,3 +1235,5 @@ export class Game {
     this.audio.play('boom');
   }
 }
+
+Object.assign(Game.prototype, musikAksi, teduhAksi);

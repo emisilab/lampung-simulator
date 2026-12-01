@@ -1,0 +1,22 @@
+{
+  "grid": {
+    "x0": -189503,
+    "z0": -193505,
+    "cell": 250,
+    "w": 1110,
+    "h": 1125
+  },
+  "km": [
+    619,
+    3163,
+    1003,
+    3756,
+    7216,
+    28122,
+    1597,
+    46
+  ],
+  "roads": 128355,
+  "lands": 939,
+  "kredit": "Jalan dan lahan © kontributor OpenStreetMap (ODbL). Ketinggian: Terrain Tiles (AWS Open Data, Mapzen; sumber SRTM dan lainnya)."
+}

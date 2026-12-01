@@ -203,145 +203,88 @@ export function shop(sign, color = 0x2e8b7a) {
   return g;
 }
 
-// Menara Siger Bakauheni versi super detail: plasa 3 tingkat, pilar & ornamen tapis,
-// ruang observasi berkaca, 4 menara sudut, Payung Agung 3 warna, dan mahkota Siger 9 lekuk lengkap.
+// Menara Siger Bakauheni, dibentuk mengikuti foto aslinya: atap mahkota kuning yang sangat lebar
+// dengan lekuk runcing yang meninggi ke menara tengah, aksen merah, dan jendela lengkung di dasar.
+// Tinggi ±32 m dari lantai plasa.
 export function menaraSiger() {
   const g = new THREE.Group();
-  const stone = 0xb6a88f, cream = 0xf4e4bd, wall = 0xebdab0, red = 0xa8241d, darkRed = 0x731814, gold = 0xf2b928, glass = 0x274c63;
+  const stone = 0xa89d8b, grey = 0x8b8478, yellow = 0xf2b01e, bright = 0xffcf3d, red = 0xb3202a, darkRed = 0x7c1520, glass = 0x23343f, white = 0xefe9da;
 
-  // Plasa dasar bertingkat tiga + taman sudut.
-  g.add(
-    box(34, 1.4, 24, 0x998c76, 0, 0.7, 0),
-    box(29, 1.3, 20, stone, 0, 2.05, 0),
-    box(23.5, 1.2, 15.5, 0xd8c8a4, 0, 3.3, 0),
-  );
-  // Tangga lebar di sisi depan (+Z) dan belakang (-Z) dengan lis emas.
+  g.add(box(46, 1.4, 20, grey, 0, 0.7, 0), box(42, 1.2, 17, stone, 0, 2.0, 0));
+  for (let i = 0; i < 6; i++) g.add(box(9 - i * 0.3, 0.45, 1.1, i % 2 ? white : stone, 0, 0.45 + i * 0.45, 12.6 - i * 0.8));
+  for (let x = -20; x <= 20; x += 2.5) for (const z of [-8.3, 8.3]) if (Math.abs(x) > 5) g.add(box(0.2, 1.0, 0.2, white, x, 3.1, z));
+
+  // Badan bawah.
+  g.add(box(33, 4.6, 10, white, 0, 4.9, 0), box(34, 0.4, 10.6, grey, 0, 4.4, 0));
+
+  // Siluet mahkota, separuh kiri: puncak [x, tinggi], di antaranya lembah melengkung.
+  const peaks = [[-22, 15.2], [-17.6, 15.6], [-13.2, 17.4], [-8.8, 20], [-4.8, 22.6]];
+  const valley = [10.6, 11.6, 13, 15];
+  const half = new THREE.Shape();
+  half.moveTo(-18.5, 7.2);
+  half.quadraticCurveTo(-21, 10, peaks[0][0], peaks[0][1]);
+  for (let i = 1; i < peaks.length; i++) {
+    const nx = peaks[i][0], ny = peaks[i][1], mx = (peaks[i - 1][0] + nx) / 2, low = valley[i - 1];
+    half.quadraticCurveTo(mx - 1.2, low, mx, low);
+    half.quadraticCurveTo(nx - 0.6, low + 0.6, nx, ny);
+  }
+  half.quadraticCurveTo(-3.4, 18, -1.8, 18);
+  half.lineTo(0, 18);
+  half.lineTo(0, 7.2);
+  half.closePath();
+  const shell = (depth, color, scale) => {
+    const geo = new THREE.ExtrudeGeometry(half, { depth, bevelEnabled: false, curveSegments: 6 });
+    geo.translate(0, -7.2, -depth / 2);
+    for (const turn of [0, Math.PI]) {
+      const m = new THREE.Mesh(turn ? geo.clone().rotateY(turn) : geo, mat(color));
+      m.scale.set(scale, scale, 1);
+      m.position.set(0, 7.2, 0);
+      m.castShadow = true;
+      g.add(m);
+    }
+  };
+  // Tiga lapis supaya tepi mahkota berdimensi.
+  shell(7.6, yellow, 1);
+  shell(8.4, bright, 0.88);
+  shell(9.0, yellow, 0.74);
+  g.add(box(37, 0.35, 9.6, red, 0, 7.25, 0));
+
+  // Menara tengah menjulang dengan garis merah dan sayap merah di dekat puncak.
+  const spire = (r, h, color, y, sz) => {
+    const m = cone(r, h, color, 0, y, 0, 4);
+    m.scale.z = sz;
+    return m;
+  };
+  g.add(spire(6.2, 21, yellow, 17.7, 0.85));
+  for (let k = 0; k < 6; k++) g.add(box(3.4 - k * 0.45, 0.3, 6.4 - k * 0.8, red, 0, 12.6 + k * 2.1, 0));
+  for (const side of [-1, 1]) {
+    const wing = cone(1.0, 5.2, red, side * 2.7, 26.4, 0, 4);
+    wing.rotation.z = -side * 1.08;
+    wing.scale.z = 0.5;
+    g.add(wing);
+  }
+  g.add(cyl(0.14, 0.24, 5.6, darkRed, 0, 29.8, 0, 6), ball(0.55, red, 0, 28.4, 0, 0), ball(0.4, bright, 0, 31.4, 0, 0), ball(0.26, red, 0, 32.5, 0, 0));
+
+  // Jendela lengkung dan ornamen merah di depan dan belakang.
   for (const dir of [-1, 1]) {
-    for (let i = 0; i < 6; i++) {
-      g.add(box(7.8 - i * 0.25, 0.52, 1.0, i % 2 ? cream : stone, 0, 0.9 + i * 0.5, dir * (12.2 - i * 0.85)));
+    for (const x of [-13.6, -9.2, -4.9, 4.9, 9.2, 13.6]) {
+      const arch = cyl(1.75, 1.75, 0.3, glass, x, 7.25, dir * 5.05, 16);
+      arch.rotation.x = Math.PI / 2;
+      g.add(arch, box(3.5, 3.1, 0.3, glass, x, 5.8, dir * 5.05), box(0.14, 4.7, 0.36, white, x, 6.4, dir * 5.1), box(3.6, 0.16, 0.36, white, x, 6.4, dir * 5.1));
     }
-    for (const sx of [-4.2, 4.2]) {
-      g.add(box(0.55, 1.6, 5.2, red, sx, 2.2, dir * 10.2), box(0.65, 0.2, 5.3, gold, sx, 3.05, dir * 10.2));
-    }
-  }
-  // Pagar langkan emas-merah keliling teras tingkat tiga.
-  for (let x = -11; x <= 11; x += 2.2) {
-    if (Math.abs(x) < 4.2) continue;
-    for (const z of [-7.5, 7.5]) g.add(box(0.22, 1.1, 0.22, gold, x, 4.4, z));
-  }
-  for (const z of [-7.5, 7.5]) {
-    for (const sx of [-7.6, 7.6]) g.add(box(7.2, 0.18, 0.28, red, sx, 5.0, z), box(7.2, 0.12, 0.22, gold, sx, 4.2, z));
-  }
-  for (const x of [-11.5, 11.5]) {
-    g.add(box(0.28, 0.18, 15.2, red, x, 5.0, 0), box(0.22, 0.12, 15.2, gold, x, 4.2, 0));
-    for (let z = -6.5; z <= 6.5; z += 2.6) g.add(box(0.22, 1.1, 0.22, gold, x, 4.4, z));
+    for (const [w, y] of [[8, 8.2], [5.8, 9.6], [3.6, 11]]) g.add(box(w, 0.85, 0.7, red, 0, y, dir * 5.35));
+    for (const [x, y, r] of [[-3.8, 9.5, 0.9], [3.8, 9.5, 0.9], [-2.6, 11, 0.8], [2.6, 11, 0.8], [0, 12.8, 1.1]]) g.add(cone(r, r * 2.4, red, x, y, dir * 5.35, 4));
+    g.add(box(4.6, 4.6, 0.5, darkRed, 0, 4.9, dir * 5.15), box(3.4, 3.8, 0.56, glass, 0, 4.5, dir * 5.15));
   }
 
-  // Taman rumput + bunga tropis di keempat sudut plasa bawah + lentera taman.
-  for (const sx of [-13.5, 13.5]) {
-    for (const sz of [-9, 9]) {
-      g.add(
-        box(5.2, 0.4, 4.4, 0x3b8a42, sx, 1.6, sz),
-        ball(0.7, 0xd93829, sx - 1.1, 2.1, sz, 0),
-        ball(0.65, 0xf5c024, sx + 1.1, 2.05, sz + 0.5, 0),
-        cyl(0.12, 0.18, 3.2, 0x3a322a, sx * 0.85, 3.0, sz * 0.82, 6),
-        box(0.55, 0.7, 0.55, 0xfff0a6, sx * 0.85, 4.8, sz * 0.82),
-      );
-    }
-  }
-
-  // Lantai 1: Gedung pameran utama berkolom klasik & sabuk Kain Tapis.
-  g.add(
-    box(17.5, 5.8, 10.6, cream, 0, 6.8, 0),
-    tapisBand(17.5, 10.6, 9.2),
-    box(18.8, 0.75, 11.8, red, 0, 10.0, 0),
-    box(19.2, 0.25, 12.2, gold, 0, 10.48, 0),
-  );
-  // Gerbang utama megah & deretan jendela berkusen emas di depan dan belakang.
-  for (const dir of [-1, 1]) {
-    const fz = dir * 5.38;
-    g.add(
-      box(3.4, 4.1, 0.5, darkRed, 0, 5.95, fz),
-      box(2.5, 3.4, 0.56, 0x2c1b12, 0, 5.65, fz),
-      box(4.2, 0.42, 1.6, red, 0, 8.2, fz + dir * 0.45),
-      box(4.4, 0.16, 1.7, gold, 0, 8.48, fz + dir * 0.45),
-    );
-    for (const x of [-6.4, -3.6, 3.6, 6.4]) {
-      g.add(
-        box(1.7, 2.9, 0.28, glass, x, 6.5, fz),
-        box(1.9, 0.18, 0.36, gold, x, 8.0, fz),
-        box(1.9, 0.18, 0.36, gold, x, 5.0, fz),
-        box(0.16, 2.9, 0.34, gold, x, 6.5, fz),
-      );
-    }
-    for (const x of [-8.2, -5.0, -2.0, 2.0, 5.0, 8.2]) {
-      g.add(
-        cyl(0.36, 0.42, 5.6, wall, x, 6.75, dir * 5.8, 8),
-        box(0.95, 0.38, 0.95, gold, x, 9.6, dir * 5.8),
-        box(1.0, 0.45, 1.0, stone, x, 4.05, dir * 5.8),
-      );
-    }
-  }
-  // Jendela sisi samping (kiri & kanan).
-  for (const sx of [-8.82, 8.82]) {
-    for (const z of [-2.8, 0, 2.8]) {
-      g.add(box(0.28, 2.7, 1.65, glass, sx, 6.5, z), box(0.34, 0.16, 1.85, gold, sx, 7.9, z));
-    }
-  }
-
-  // Lantai 2: Ruang pandang/observasi panorama menghadap Selat Sunda.
-  g.add(
-    box(15.2, 3.4, 8.4, wall, 0, 12.2, 0),
-    tapisBand(15.2, 8.4, 13.4),
-    box(16.4, 0.65, 9.4, darkRed, 0, 14.15, 0),
-    box(16.8, 0.24, 9.8, gold, 0, 14.58, 0),
-  );
-  for (const dir of [-1, 1]) {
-    for (let x = -5.6; x <= 5.6; x += 2.24) {
-      g.add(box(1.6, 2.0, 0.25, glass, x, 12.0, dir * 4.25), box(1.74, 0.16, 0.32, gold, x, 13.05, dir * 4.25));
-    }
-  }
-
-  // Empat menara sudut kecil beratap limas merah-emas di empat penjuru teras.
-  for (const sx of [-11.8, 11.8]) {
-    for (const sz of [-6.8, 6.8]) {
-      g.add(
-        cyl(1.1, 1.3, 6.8, cream, sx, 7.2, sz, 8),
-        cyl(1.38, 1.38, 0.35, gold, sx, 10.65, sz, 8),
-        cone(1.95, 2.9, red, sx, 12.2, sz, 6),
-        ball(0.42, 0xffd74a, sx, 13.85, sz, 0),
-      );
-    }
-  }
-
-  // Mahkota Siger 9 lekuk raksasa di puncak bangunan!
-  const crown = sigerCrown(1.06);
-  crown.position.set(0, 14.7, 0);
-  g.add(crown);
-
-  // Payung Agung 3 warna khas Menara Siger di sisi kiri & kanan teras atas.
-  g.add(payungAgung(-9.6, 10.4, 0, 1.05), payungAgung(9.6, 10.4, 0, 1.05));
-
-  // Sepasang tiang bendera Merah Putih & prasasti Titik Nol di halaman depan.
-  for (const sx of [-7.6, 7.6]) {
-    g.add(
-      cyl(0.09, 0.13, 9.5, 0xe8e4da, sx, 6.1, 11.4, 6),
-      ball(0.22, gold, sx, 10.95, 11.4, 0),
-      box(2.1, 0.65, 0.08, 0xd62828, sx + 1.05, 10.2, 11.4),
-      box(2.1, 0.65, 0.08, 0xfaf7f0, sx + 1.05, 9.55, 11.4),
-    );
-  }
-  const stoneSign = box(3.8, 1.5, 0.7, 0x3a2f2a, 0, 2.05, 13.6);
-  stoneSign.rotation.x = -0.22;
-  g.add(stoneSign, box(3.4, 1.1, 0.76, gold, 0, 2.08, 13.62));
+  for (const sx of [-19.5, 19.5]) g.add(box(4, 0.4, 5, 0x3b8a42, sx, 2.75, 5), ball(0.7, 0xd93829, sx, 3.3, 5, 0));
+  g.add(box(3.8, 1.5, 0.7, 0x3a2f2a, 7.5, 1.4, 13.4), box(3.4, 1.1, 0.76, bright, 7.5, 1.45, 13.42));
   const title = label('MENARA SIGER · TITIK NOL SUMATRA', { size: 0.9, bg: '#6f1614', fg: '#ffd74a' });
-  title.position.set(0, 30.0, 0);
+  title.position.set(0, 36, 0);
   g.add(title);
   return g;
 }
 
-// Balai adat Nuwo Sesat super detail: panggung tinggi, tangga Ijan Geladak beratap Rurung Agung,
-// ukiran tapis, atap tumpang dua, mahkota Siger & Payung Agung di puncak bubungan.
 export function nuwoSesat() {
   const g = new THREE.Group();
   const wood = 0x7d4626, darkWood = 0x452616, wall = 0x995832, roof = 0x7c2017, roofTop = 0x962c20, gold = 0xf2b928, stone = 0x8d8376;

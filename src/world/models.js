@@ -44,10 +44,13 @@ function mergeColored(meshes, inverse) {
     const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
     g.deleteAttribute('uv');
     g.applyMatrix4(inverse ? inverse.clone().multiply(o.matrixWorld) : o.matrix);
-    const c = o.material.color;
-    const colors = new Float32Array(g.attributes.position.count * 3);
-    for (let i = 0; i < colors.length; i += 3) colors.set([c.r, c.g, c.b], i);
-    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    // Mesh yang sudah pernah digabung menyimpan warnanya per titik; jangan ditimpa warna material.
+    if (!(o.material.vertexColors && g.attributes.color)) {
+      const c = o.material.color;
+      const colors = new Float32Array(g.attributes.position.count * 3);
+      for (let i = 0; i < colors.length; i += 3) colors.set([c.r, c.g, c.b], i);
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    }
     return g;
   });
   const mesh = new THREE.Mesh(mergeGeometries(list), baked);

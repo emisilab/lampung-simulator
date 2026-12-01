@@ -247,7 +247,8 @@ export class Hajatan {
     this.game = game;
     this.world = game.world;
     this.scene = game.scene;
-    this.spots = planHajatanSpots(this.world.terrain, this.world.blockers, this.world.settlement.items);
+    // Peta lain (Jelajah 1:1) boleh membawa pencari tapaknya sendiri.
+    this.spots = game.hajatanSpots || planHajatanSpots(this.world.terrain, this.world.blockers, this.world.settlement.items);
     this.venues = [];
     this.lastHour = game.state.hour;
     this.activeDay = null;
@@ -268,7 +269,7 @@ export class Hajatan {
     this.activeDay = state.day;
     this.announced.clear();
     this.visitedToday.clear();
-    const list = selectDailyHajatans(state.day, state.hajatanSeed, 4);
+    const list = this.pilihHari(state.day, state.hajatanSeed);
     this.venues = list
       .map((entry, i) => {
         const spot = this.spots.get(entry.id);
@@ -290,6 +291,10 @@ export class Hajatan {
       this.world.blockers.push({ x: v.x, z: v.z, r: 10.5, hajatan: true });
       this.refreshSceneryAround(v.x, v.z);
     }
+  }
+
+  pilihHari(day, seed) {
+    return selectDailyHajatans(day, seed, 4);
   }
 
   refreshSceneryAround(x, z) {
@@ -541,16 +546,21 @@ export class Hajatan {
       if (this.playerDance.timer <= 0 || pl.mode !== 'foot' || Math.abs(pl.speed) > 0.6) {
         this.playerDance = null;
       } else {
-        const u = pl.model.userData;
-        const groove = Math.sin(time * 9.5);
-        u.body.position.y = Math.abs(groove) * 0.14 + beat * 0.06;
-        u.arms[0].rotation.z = -1.6 + Math.sin(time * 9.5) * 0.55;
-        u.arms[1].rotation.z = 1.6 - Math.sin(time * 9.5 + 0.6) * 0.55;
-        u.arms[0].rotation.x = -0.5;
-        u.arms[1].rotation.x = -0.5;
-        u.head.rotation.z = Math.sin(time * 4.75) * 0.16;
+        this.posePemain(time, beat);
       }
     }
+  }
+
+  posePemain(time, beat = this.game.audio.beatLevel('hajatan')) {
+    if (!this.playerDance) return;
+    const u = this.game.player.model.userData;
+    const groove = Math.sin(time * 9.5);
+    u.body.position.y = Math.abs(groove) * 0.14 + beat * 0.06;
+    u.arms[0].rotation.z = -1.6 + Math.sin(time * 9.5) * 0.55;
+    u.arms[1].rotation.z = 1.6 - Math.sin(time * 9.5 + 0.6) * 0.55;
+    u.arms[0].rotation.x = -0.5;
+    u.arms[1].rotation.x = -0.5;
+    u.head.rotation.z = Math.sin(time * 4.75) * 0.16;
   }
 
   animateVenue(v, dt, time, active, beat) {

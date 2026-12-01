@@ -1,0 +1,293 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Peta } from '../src/jelajah/peta.js';
+import { project } from '../src/jelajah/proyeksi.js';
+import { lajur, lajuAman, rugiBentur, ujung, selisihSudut, sambungan, pilihArah, posisiJalur } from '../src/jelajah/lalu.js';
+import { bodyContact } from '../src/core/physics.js';
+import { idDaerah, archWarga, ARCH_ROMBONGAN, benihRumah } from '../src/jelajah/obrolan-aturan.js';
+import { ARCHETYPES } from '../src/game/npc-rules.js';
+import { regionOf } from '../src/game/local-rules.js';
+import { converse } from '../src/game/converse.js';
+import { jumlahPejalan, jumlahKendaraan, jenisWarga, jenisKerumunan, rugiSenggol, SAPAAN } from '../src/jelajah/warga-aturan.js';
+import { KELAS, TEMPAT, TANAH, RUSAK, PADAT, SEPI, kondisi, peluangBegal, upah, pangkat, POTONG } from '../src/jelajah/aturan.js';
+import { jenisLalu, punyaKendaraan, campuran, ketemuPengejar } from '../src/jelajah/kendaraan-aturan.js';
+import { VEHICLES } from '../src/core/vehicles.js';
+import { LOKASI, titikAsli, gerbang, waktuRuas, sampai, gabung } from '../src/jelajah/cerita-aturan.js';
+import { calon, COCOK } from '../src/jelajah/jalanan-aturan.js';
+import { QUESTS } from '../src/game/content.js';
+import { JOURNEYS } from '../src/game/journeys.js';
+import { cariTapak, hajatanHarian, jangkarHajatan } from '../src/jelajah/hajatan-aturan.js';
+import { HAJATAN_CANDIDATES } from '../src/game/hajatan-rules.js';
+import { SHELTER_ZONES, shelterSpotFor, findShelterAt } from '../src/game/shelter-rules.js';
+
+const read = (f) => readFileSync(new URL(`../public/peta/${f}`, import.meta.url));
+const meta = JSON.parse(read('meta.json'));
+const buf = read('tinggi.bin');
+const peta = new Peta(JSON.parse(read('jalan.json')), new Int16Array(buf.buffer, buf.byteOffset, buf.length / 2), meta.grid);
+const at = (id) => {
+  const t = TEMPAT.find((k) => k.id === id);
+  return project(t.lon, t.lat);
+};
+
+test('semua tempat dekat dengan jaringan jalan utama', () => {
+  for (const t of TEMPAT) {
+    const p = project(t.lon, t.lat), s = peta.snap(p.x, p.z);
+    assert.ok(s && s.d < 1500, `${t.nama}: ${s?.d}`);
+  }
+});
+
+test('tiap potongan jalan terdaftar di petak yang dilintasinya', () => {
+  let hilang = 0, total = 0;
+  for (let id = 0; id < peta.roads.length; id += 17) {
+    const p = peta.roads[id].pts;
+    for (let k = 0; k + 3 < p.length; k += 2) {
+      const len = Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]);
+      for (let s = 3; s < len; s += 6) {
+        const x = p[k] + ((p[k + 2] - p[k]) * s) / len, z = p[k + 1] + ((p[k + 3] - p[k + 1]) * s) / len;
+        total++;
+        if (!peta.segments(Math.floor(x / 500), Math.floor(z / 500)).some(([r, at]) => r === id && at === k)) hilang++;
+      }
+    }
+  }
+  assert.ok(hilang / total < 0.0005, `${hilang}/${total}`);
+});
+
+test('jarak jalan sesuai skala asli', () => {
+  const r = peta.route(at('adipura'), at('siger'));
+  const lurus = Math.hypot(at('adipura').x - at('siger').x, at('adipura').z - at('siger').z);
+  assert.ok(r, 'rute ada');
+  assert.ok(r.meters > lurus && r.meters < 110000, `${r.meters}`);
+  assert.ok(r.meters > 70000, `${r.meters}`);
+});
+
+test('ketinggian: Liwa dataran tinggi, Bakauheni rendah', () => {
+  const liwa = at('liwa'), teluk = at('teluk');
+  assert.ok(peta.elevation(liwa.x, liwa.z) > 600);
+  assert.ok(peta.elevation(teluk.x, teluk.z) < 80);
+});
+
+test('pusat kota jauh lebih padat daripada kebun', () => {
+  const c = at('adipura');
+  let padat = 0, total = 0;
+  for (let dx = -1000; dx <= 1000; dx += 250)
+    for (let dz = -1000; dz <= 1000; dz += 250) {
+      total++;
+      if (peta.densityAt(c.x + dx, c.z + dz) >= 2) padat++;
+    }
+  assert.ok(padat / total > 0.6, `${padat}/${total}`);
+  const sepi = project(104.35, -5.25); // pegunungan barat
+  assert.equal(peta.densityAt(sepi.x, sepi.z), SEPI);
+  assert.ok(PADAT > SEPI);
+});
+
+test('lebar jalan mengecil sesuai kelas', () => {
+  for (let c = 2; c <= 6; c++) assert.ok(KELAS[c].half <= KELAS[c - 1].half);
+});
+
+test('jalan kabupaten lebih sering rusak daripada jalan nasional', () => {
+  const rusak = (cls) => {
+    let n = 0;
+    for (let id = 0; id < 3000; id++) if (kondisi(id, POTONG * 2, cls, 0) >= RUSAK) n++;
+    return n / 3000;
+  };
+  assert.ok(Math.abs(rusak(1) - 0.08) < 0.03);
+  assert.ok(Math.abs(rusak(3) - 0.52) < 0.05);
+  assert.equal(kondisi(1, 0, 1, 1), TANAH);
+});
+
+test('begal hanya malam hari di tempat sepi, tidak di tol', () => {
+  const dasar = { jam: 22, padat: SEPI, cls: 3, laju: 10, jedaSisa: 0 };
+  assert.ok(peluangBegal(dasar) > 0);
+  for (const ubah of [{ jam: 12 }, { padat: PADAT }, { cls: 0 }, { jedaSisa: 5 }, { laju: 0 }])
+    assert.equal(peluangBegal({ ...dasar, ...ubah }), 0);
+});
+
+test('kendaraan lain tidak mengenai motor di dekat garis tengah dan mengerem di belakang pemain', () => {
+  for (const kelas of KELAS.slice(1, 5)) {
+    const halfW = 0.95, off = lajur(kelas.half, halfW);
+    assert.equal(bodyContact(0, 0, 0.35, { x: off, z: 0, halfL: 2.1, halfW }), null, kelas.nama);
+  }
+  assert.equal(lajuAman(10, 2, 0), 0);
+  assert.ok(lajuAman(10, 10, 0) < 10);
+  assert.equal(lajuAman(10, 10, 2), 10);
+  assert.equal(lajuAman(10, -5, 0), 10);
+});
+
+test('lubang yang dilewati pelan tidak merusak motor', () => {
+  assert.equal(rugiBentur(11, true), 0);
+  assert.ok(rugiBentur(22, true) > 0 && rugiBentur(22, true) < 6);
+  assert.equal(rugiBentur(2), 0);
+  assert.equal(rugiBentur(100), 30);
+});
+
+test('keramaian mengikuti kepadatan dan jam', () => {
+  assert.ok(jumlahPejalan(PADAT, 7) > jumlahPejalan(SEPI, 7) * 5);
+  assert.ok(jumlahPejalan(PADAT, 7) > jumlahPejalan(PADAT, 2) * 5);
+  assert.ok(jumlahKendaraan(PADAT, 17) > jumlahKendaraan(PADAT, 23));
+  assert.equal(jenisWarga(6.5, PADAT, 0.1), 'pelajar');
+  assert.equal(jenisWarga(10, SEPI, 0.2), 'petani');
+  assert.equal(jenisKerumunan('sekolah', 22, 0.1), null);
+  assert.equal(jenisKerumunan('masjid', 12.2, 0.9), 'jamaah');
+  assert.equal(jenisKerumunan('lapak', 8, 0.2), 'lapak');
+  assert.equal(jenisKerumunan('lapak', 19, 0.2), 'tenda');
+  for (const tipe of ['teras', 'lapak']) assert.equal(jenisKerumunan(tipe, 2, 0.1), null);
+  for (let jam = 0; jam < 24; jam += 0.5)
+    for (let padat = 0; padat < 6; padat++) for (const r of [0, 0.3, 0.55, 0.8, 0.99]) assert.ok(SAPAAN[jenisWarga(jam, padat, r)]);
+});
+
+test('menyenggol warga dengan kencang lebih mahal, pelan hanya ditegur', () => {
+  assert.equal(rugiSenggol(2), null);
+  assert.ok(rugiSenggol(15).uang > rugiSenggol(5).uang);
+});
+
+test('tip ojek berkurang karena benturan, pangkat naik dengan XP', () => {
+  assert.ok(upah('ojek', 5000, { benturan: 4 }).uang < upah('ojek', 5000).uang);
+  assert.notEqual(pangkat(0), pangkat(1000));
+});
+
+// Simpang tiruan: jalan lurus ke utara (dua potong), cabang ke timur, dan gang sempit ke barat.
+const simpang = () => {
+  const roads = [
+    { cls: 2, pts: [0, 0, 0, 40, 0, 80] },
+    { cls: 3, pts: [0, 40, 40, 40] },
+    { cls: 6, pts: [-30, 40, 0, 40] },
+  ];
+  return { roads, segments: () => [[0, 0], [0, 2], [1, 0], [2, 0]] };
+};
+
+test('kendaraan memilih arah di simpang tanpa putar balik dan sesuai ukuran jalan', () => {
+  const peta = simpang(), potong = { road: 0, k: 0, dir: 1 };
+  const pilihan = sambungan(peta, potong);
+  assert.equal(pilihan.length, 3);
+  const mobil = new Set([0, 0.3, 0.6, 0.999].map((r) => pilihArah(peta.roads, potong, pilihan, 4, r).road));
+  assert.deepEqual([...mobil].sort(), [0, 1], 'mobil terus atau belok, tidak ke gang');
+  const motor = new Set(Array.from({ length: 40 }, (_, i) => pilihArah(peta.roads, potong, pilihan, 6, i / 40).road));
+  assert.ok(motor.has(2), 'motor boleh masuk gang');
+  assert.equal(pilihArah(peta.roads, { road: 0, k: 2, dir: 1 }, [], 4, 0.5), null);
+});
+
+test('jalur belok melengkung mulus tanpa lompatan', () => {
+  const peta = simpang();
+  const a = ujung(peta.roads, { road: 0, k: 0, dir: 1 }), b = ujung(peta.roads, { road: 1, k: 0, dir: 1 });
+  const titik = [];
+  for (let u = 20; u <= a.len; u += 0.5) titik.push(posisiJalur({ kini: a, geser: 2, depan: b, geserDepan: 2, u }));
+  for (let u = 0.5; u <= 20; u += 0.5) titik.push(posisiJalur({ lalu: a, geserLalu: 2, kini: b, geser: 2, u }));
+  for (let i = 1; i < titik.length; i++) {
+    assert.ok(Math.hypot(titik[i].x - titik[i - 1].x, titik[i].z - titik[i - 1].z) < 1.1, `lompat di titik ${i}`);
+    assert.ok(Math.abs(selisihSudut(titik[i].yaw, titik[i - 1].yaw)) < 0.35, `patah di titik ${i}`);
+  }
+  assert.ok(Math.abs(selisihSudut(titik.at(-1).yaw, Math.PI / 2)) < 0.01);
+});
+
+test('bahan obrolan warga mengikuti daerah di sekitarnya', () => {
+  const tempat = TEMPAT.map((t) => ({ ...t, ...project(t.lon, t.lat) }));
+  const di = (id) => tempat.find((t) => t.id === id);
+  assert.equal(idDaerah(tempat, di('adipura')), 'balam');
+  assert.equal(idDaerah(tempat, di('bandarjaya')), 'terbanggi');
+  assert.equal(idDaerah(tempat, { x: 1e7, z: 1e7 }), 'kampung');
+  for (const id of ['adipura', 'liwa', 'metro', 'menggala', 'krui']) assert.ok(regionOf(idDaerah(tempat, di(id))), id);
+});
+
+test('tiap warga dan kerumunan punya profesi yang dikenal; nomor rumah tetap', () => {
+  for (const jenis of ['pelajar', 'anak', 'ibu', 'petani', 'karyawan', 'ronda', 'remaja', 'bapak'])
+    for (const acak of [0.1, 0.9]) assert.ok(ARCHETYPES[archWarga(jenis, acak)], jenis);
+  for (const arch of Object.values(ARCH_ROMBONGAN)) assert.ok(ARCHETYPES[arch], arch);
+  assert.equal(benihRumah({ x: 120.2, z: -80.4 }), benihRumah({ x: 119.9, z: -80.1 }));
+  assert.notEqual(benihRumah({ x: 120, z: -80 }), benihRumah({ x: 140, z: -80 }));
+});
+
+test('obrolan mengembalikan pilihan tambahan dan menjawab topik daerah', async () => {
+  const urutan = ['daerah', 'bantu'], dialog = [];
+  const ui = { choice: async () => urutan.shift(), dialog: async (baris) => dialog.push(baris) };
+  const hasil = await converse({ ui, tebak: async () => {} }, { name: 'Bu Sri', greet: 'Halo', extra: [{ label: 'Tolong', value: 'bantu' }], answers: { daerah: () => 'Ramai.' } });
+  assert.equal(hasil, 'bantu');
+  assert.equal(dialog[0][1][1], 'Ramai.');
+});
+
+test('kendaraan lalu lintas dan pekarangan selalu jenis yang bisa dinaiki', () => {
+  assert.equal(jenisLalu(-1), 'motor');
+  for (let i = 0; i < 16; i++) assert.ok(VEHICLES[jenisLalu(i)], jenisLalu(i));
+  for (let n = 0; n < 29 * 12; n += 29) {
+    assert.ok(punyaKendaraan(n));
+    for (const opsi of [{}, { kota: true }, { pesisir: true }]) assert.ok(VEHICLES[campuran(n, opsi)]);
+  }
+  assert.ok(!punyaKendaraan(30));
+});
+
+test('kejaran warga: terus melaju lolos, berhenti tertangkap', () => {
+  assert.equal(ketemuPengejar({ jarak: 40, waktu: 10, ramai: false }), null);
+  assert.equal(ketemuPengejar({ jarak: 80, waktu: 10, ramai: false }), 'lolos');
+  assert.equal(ketemuPengejar({ jarak: 40, waktu: 31, ramai: true }), 'lolos');
+  assert.equal(ketemuPengejar({ jarak: 20, waktu: 9, ramai: true }), 'warga');
+  assert.equal(ketemuPengejar({ jarak: 2, waktu: 5, ramai: false }), 'kejar');
+});
+
+test('semua tempat misi bekal dan perjalanan ada di peta 1:1', () => {
+  const perlu = [...QUESTS.map((q) => q.place), ...JOURNEYS.flatMap((j) => [j.origin, ...j.stops.map((s) => s.id)]), 'siger', 'kotaagung'];
+  for (const id of perlu) {
+    assert.ok(LOKASI[id], id);
+    const [lon, lat] = LOKASI[id];
+    assert.ok(lon > 103.5 && lon < 106 && lat > -6.2 && lat < -3.7, id);
+    assert.ok(Number.isFinite(titikAsli(id).x));
+  }
+});
+
+test('gerbang antaran dibagi rata dan waktunya mengikuti jarak', () => {
+  const g = gerbang([[0, 0], [3000, 0], [3000, 3000]], 6);
+  assert.deepEqual(g.map((p) => Math.round(p.meter)), [1000, 2000, 3000, 4000, 5000, 6000]);
+  assert.deepEqual([Math.round(g[3].x), Math.round(g[3].z)], [3000, 1000]);
+  assert.deepEqual([Math.round(g[5].x), Math.round(g[5].z)], [3000, 3000]);
+  assert.ok(waktuRuas(6650) > 6650 / 12, 'cukup untuk melaju sekitar 45 km/jam');
+  assert.ok(waktuRuas(6650) < 6650 / 6, 'tetap ada tekanan waktu');
+  assert.ok(sampai({ x: 0, z: 0 }, { x: 100, z: 0 }) && !sampai({ x: 0, z: 0 }, { x: 200, z: 0 }));
+  assert.deepEqual(gabung(['pisang'], ['pisang', 'kopi']), ['pisang', 'kopi']);
+});
+
+test('isi petak kejadian jalanan tetap sama dan aturannya masuk akal', () => {
+  assert.deepEqual(calon(12, -7), calon(12, -7));
+  const jumlah = {};
+  for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) for (const c of calon(i, j)) jumlah[c.jenis] = (jumlah[c.jenis] || 0) + 1;
+  for (const jenis of Object.keys(COCOK)) assert.ok(jumlah[jenis] > 200, jenis);
+  assert.ok(!COCOK.ronda({ cls: 0 }, 1), 'tidak ada pos ronda di jalan tol');
+  assert.ok(!COCOK.truk({ cls: 4, unpaved: false }, 0), 'truk amblas hanya di jalan tanah');
+});
+
+const tinggiTanah = (x, z) => Math.max(0.6, peta.elevation(x, z));
+
+test('tiap daerah hajatan punya tapak di tepi jalan asli tanpa menutup jalan', () => {
+  for (const c of HAJATAN_CANDIDATES) {
+    const t = cariTapak(peta, tinggiTanah, c.id);
+    assert.ok(t, c.id);
+    const jalan = peta.nearest(t.x, t.z, 40);
+    assert.ok(jalan, `${c.id} jauh dari jalan`);
+    assert.ok(jalan.d >= KELAS[jalan.cls].half + 5.8, `${c.id} terlalu dekat jalan`);
+    assert.ok(jalan.d < 25, `${c.id} terlalu jauh dari jalan`);
+    assert.ok(Math.hypot(t.x - jangkarHajatan(peta, c.id).x, t.z - jangkarHajatan(peta, c.id).z) < 900, `${c.id} jauh dari daerahnya`);
+  }
+});
+
+test('hajatan harian: empat daerah dan selalu ada satu dekat tempat mulai', () => {
+  for (let hari = 0; hari < 40; hari++) {
+    const daftar = hajatanHarian(hari, 100 + hari * 37);
+    assert.equal(daftar.length, 4);
+    assert.equal(new Set(daftar.map((d) => d.id)).size, 4);
+    assert.ok(daftar.some((d) => d.id === 'balam'));
+  }
+});
+
+test('atap bangunan bisa dicapai tanpa tertahan tembok, juga rumah yang diperkecil', () => {
+  // Jari-jari penghalang bangunan di dunia.js; SPBU bisa dilewati.
+  const jari = { spbu: 0, masjid: 7 * 0.85, sekolah: 9 * 0.85 };
+  for (const type of ['spbu', 'warung', 'bengkel', 'ruko', 'masjid', 'sekolah', 'tembok1', 'tembok2', 'tembok3', 'panggung1', 'panggung2', 'bali']) {
+    for (const skala of [0.62, 1]) {
+      const b = { type, x: 120, z: -80, rot: 0.7, skala };
+      SHELTER_ZONES[type].spots.forEach((_, i) => assert.ok(findShelterAt(shelterSpotFor(b, i), { buildings: [b] }), `${type} ${skala}: titik neduh di luar atap`));
+      const [x0, x1, z0, z1] = SHELTER_ZONES[type].box;
+      const radius = (jari[type] ?? 4.4 * 0.85) * skala;
+      let luar = false;
+      for (let lx = x0; lx <= x1; lx += 0.2) for (let lz = Math.max(0, z0); lz <= z1; lz += 0.2) if (Math.hypot(lx, lz) * skala >= radius + 0.4) luar = true;
+      assert.ok(luar, `${type} skala ${skala}: seluruh atap tertutup tembok`);
+    }
+  }
+});
