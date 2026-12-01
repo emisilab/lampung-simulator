@@ -29,6 +29,7 @@ import { jenisLalu } from './kendaraan-aturan.js';
 import { Cerita } from './cerita.js';
 import { Perahu } from './perahu.js';
 import { Jalanan } from './jalanan.js';
+import { Hiburan } from './hiburan.js';
 import '../studio.css';
 import { MAKS_KENDARAAN, ramaiJalan, jumlahKendaraan, rugiSenggol } from './warga-aturan.js';
 import { menaraSiger, tuguGajah } from '../world/landmarks.js';
@@ -38,7 +39,7 @@ import { clamp, damp, angleDamp } from '../core/math.js';
 
 const SAVE = 'lampung-jelajah-v1';
 const TANGKI_METER = 180000; // motor bebek: kira-kira 4 liter x 45 km
-const fresh = () => ({ cuaca: 'otomatis', x: null, z: null, yaw: 0, jam: 7.2, uang: 50000, xp: 0, bensin: 100, kondisi: 100, tempuh: 0, selesai: 0, motorBekas: false, curi: null, jalanKaki: false, motor: null, rep: 50, rapport: {}, homes: {}, riddleAt: 0, solved: [], character: null, wardrobe: [], cerita: null });
+const fresh = () => ({ cuaca: 'otomatis', x: null, z: null, yaw: 0, jam: 7.2, uang: 50000, xp: 0, bensin: 100, kondisi: 100, tempuh: 0, selesai: 0, motorBekas: false, curi: null, jalanKaki: false, motor: null, rep: 50, rapport: {}, homes: {}, riddleAt: 0, solved: [], character: null, wardrobe: [], cerita: null, day: 0, hajatanSeed: 0, tujuanHajatan: null, settings: null });
 
 async function boot() {
   const loading = document.querySelector('#loading');
@@ -177,10 +178,12 @@ async function boot() {
   const cerita = (game.cerita = new Cerita(game, ui));
   const jalanan = (game.jalanan = new Jalanan(game, ui));
   // Keterangan dan rute di layar: pencarian motor, lalu cerita yang sedang dikerjakan, lalu order.
-  game.info = () => (!misi.curi && (cerita.run || !misi.aktif) && cerita.info()) || misi.info();
+  game.info = () => (!misi.curi && !misi.aktif && game.hiburan.info()) || (!misi.curi && (cerita.run || !misi.aktif) && cerita.info()) || misi.info();
   ui.playerName = pelaku.profil.character.name || 'Kamu';
   const rig = (game.rig = new CameraRig(camera, { ground: (x, z) => dunia.y(x, z) }));
   rig.yaw = pl.yaw;
+  // Musik kendaraan, berteduh, dan hajatan dari mode cerita.
+  const hiburan = (game.hiburan = new Hiburan(game, ui));
 
   // ---------- Lalu lintas (lajur kiri) ----------
   // Seperti jalanan Lampung: sebagian besar motor, lalu angkot/mobil, truk, dan bus.
@@ -420,18 +423,18 @@ async function boot() {
     pl.x += Math.sin(pl.yaw) * pl.v * dt;
     pl.z += Math.cos(pl.yaw) * pl.v * dt;
     if (peta.elevation(pl.x, pl.z) < -2) (pl.x = ox), (pl.z = oz), (pl.v = 0);
+    for (const s of dunia.penghalang(pl.x, pl.z)) {
+      if (s.lewat) continue;
+      const dx = pl.x - s.x, dz = pl.z - s.z, d = Math.hypot(dx, dz), min = s.r + (lain ? badan.radius : 0.4);
+      if (d >= min || d < 0.01) continue;
+      // Bangunan yang tepat di jalan sempit tidak boleh menutup jalan.
+      if (pl.road && pl.road.d < KELAS[pl.road.cls].half) continue;
+      pl.x = s.x + (dx / d) * min;
+      pl.z = s.z + (dz / d) * min;
+      tabrak(Math.abs(pl.v), 'bangunan');
+      pl.v *= 0.2;
+    }
     for (const chunk of dunia.around(pl.x, pl.z)) {
-      for (const s of chunk.solids) {
-        if (s.lewat) continue;
-        const dx = pl.x - s.x, dz = pl.z - s.z, d = Math.hypot(dx, dz), min = s.r + (lain ? badan.radius : 0.4);
-        if (d >= min || d < 0.01) continue;
-        // Bangunan yang tepat di jalan sempit tidak boleh menutup jalan.
-        if (pl.road && pl.road.d < KELAS[pl.road.cls].half) continue;
-        pl.x = s.x + (dx / d) * min;
-        pl.z = s.z + (dz / d) * min;
-        tabrak(Math.abs(pl.v), 'bangunan');
-        pl.v *= 0.2;
-      }
       if (Math.abs(pl.v) > 8)
         for (const h of chunk.holes)
           if (Math.hypot(h.x - pl.x, h.z - pl.z) < h.r + 0.1) {
@@ -452,6 +455,8 @@ async function boot() {
     if (pl.perahu) return perahu.aksi();
     // Satu tombol satu aksi: urusan misi didahulukan, lalu cerita.
     const list = [...misi.actions(), ...cerita.aksi(), ...perahu.aksi(), ...jalanan.aksi()];
+    const mampir = hiburan.aksiHajatan();
+    if (mampir) list.push(mampir);
     const lainF = kendaraan.aksiF();
     if (lainF) list.push(...lainF);
     else {
@@ -462,6 +467,9 @@ async function boot() {
     if (ngobrol) list.push(ngobrol);
     const isi = bensin.aksi(sekitar());
     if (isi) list.push(isi);
+    // Berteduh paling akhir: tombol E dipakai urusan lain dulu.
+    const neduh = hiburan.aksiTeduh();
+    if (neduh) list.push(neduh);
     return list.filter(([key], i) => list.findIndex((a) => a[0] === key) === i);
   }
 
@@ -508,14 +516,15 @@ async function boot() {
       player: { pos: { x: pl.x, y: pl.y, z: pl.z }, heading: pl.yaw, mode: pl.perahu ? 'boat' : pl.jalanKaki ? 'foot' : 'motor' },
       // Dataran tinggi (Liwa dan Bukit Barisan) lebih sering berkabut pagi.
       local: { climate: null, hills: clamp((elev - 350) / 300, 0, 1) },
+      sheltered: !!hiburan.shelter,
       onThunder: () => audio.play('thunder'),
     });
     // Medan di sini berbukit tinggi: kubah langit dan bintang mengikuti ketinggian kamera.
     sky.dome.position.y = sky.stars.position.y = camera.position.y;
     updateEnvironment(waktu, dt, sky, weather);
     glowMat.color.set(sky.night > 0.5 || weather.rain > 0.6 ? 0xffd98a : 0x8fb4c4);
-    pelaku.ponco(weather.rain);
-    audio.rain(weather.rain);
+    pelaku.ponco(hiburan.shelter ? 0 : weather.rain);
+    audio.rain(weather.rain, !!hiburan.shelter);
     dunia.shadows(pl.x, pl.z);
 
     // Cipratan, debu, dan asap dari roda motor serta kendaraan di dekatnya.
@@ -572,6 +581,7 @@ async function boot() {
       pelaku.ikut();
       usaha.update(dt);
       cerita.gerakPesta(dt);
+      hiburan.update(dt);
       dunia.update(pl.x, pl.z, 1);
       atmosfer(dt);
       return;
@@ -602,7 +612,11 @@ async function boot() {
       perahu.update(dt);
       cerita.update(dt);
       jalanan.update(dt);
-      if (input.hit('KeyU')) pl.perahu ? perahu.pulang() : game.teleport(pl.x, pl.z);
+      // U berteduh seperti mode cerita; di laut U kembali ke dermaga. Z kembali ke jalan.
+      if (input.hit('KeyU')) pl.perahu ? perahu.pulang() : hiburan.openShelterMenu();
+      if (input.hit('KeyZ') && !pl.perahu) game.teleport(pl.x, pl.z);
+      if (input.hit('KeyV')) hiburan.bukaMusik();
+      if (input.hit('KeyX')) hiburan.gantiLagu();
       bensin.update(dt);
       bensin.periksa();
       pelaku.ikut();
@@ -615,8 +629,9 @@ async function boot() {
       for (const [key, , run] of list) if (input.hit('Key' + key)) run();
       if ((saveWait -= dt) <= 0) (game.save(), (saveWait = 8));
     }
+    hiburan.update(dt);
     if (input.hit('KeyC') && !hud.open) bukaStudio();
-    if (input.hit('KeyV')) {
+    if (input.hit('KeyO')) {
       aturCuaca(URUTAN_CUACA[(URUTAN_CUACA.indexOf(weather.mode) + 1) % URUTAN_CUACA.length]);
       hud.toast(`Cuaca: ${weather.mode === 'otomatis' ? 'berubah-ubah' : weather.label}.`);
     }
@@ -630,6 +645,8 @@ async function boot() {
     step(dt);
 
     pelaku.gambar(dt, now / 1000, ui.busy ? 0 : pl.belok || 0);
+    hiburan.pose();
+    hiburan.hud();
     // Mulut yang sedang bicara ikut bergerak.
     const bicara = voice.who === 'Kamu' ? pelaku.player.model : voice.who ? game.partner : null;
     if (mulut && mulut !== bicara) talkPerson(mulut, 0, now / 1000);
@@ -646,7 +663,7 @@ async function boot() {
       hud.update(game, {
         daerah: jauh < 2500 ? terdekat.nama : `${(jauh / 1000).toFixed(1)} km dari ${terdekat.nama}`,
         jalan: pl.perahu ? 'Di laut' : road ? `${peta.names[road.name] || 'Tanpa nama'}` : 'Di luar jalan',
-        kelas: road ? `${KELAS[road.cls].nama} · lebar ±${(KELAS[road.cls].half * 2).toFixed(1)} m · ${NAMA_KONDISI[pl.kondisiJalan]}` : pl.perahu ? 'W/S gas · A/D belok · U kembali ke dermaga' : 'Tekan U untuk kembali ke jalan',
+        kelas: road ? `${KELAS[road.cls].nama} · lebar ±${(KELAS[road.cls].half * 2).toFixed(1)} m · ${NAMA_KONDISI[pl.kondisiJalan]}` : pl.perahu ? 'W/S gas · A/D belok · U kembali ke dermaga' : 'Tekan Z untuk kembali ke jalan',
         lingkungan: `${pl.perahu ? 'Perairan' : NAMA_KEPADATAN[pl.padat]} · ${Math.max(0, Math.round(peta.elevation(pl.x, pl.z)))} m dpl · ${weather.label}`,
         batas: road ? KELAS[road.cls].limit : null,
       });

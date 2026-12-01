@@ -17,6 +17,9 @@ import { LOKASI, titikAsli, gerbang, waktuRuas, sampai, gabung } from '../src/je
 import { calon, COCOK } from '../src/jelajah/jalanan-aturan.js';
 import { QUESTS } from '../src/game/content.js';
 import { JOURNEYS } from '../src/game/journeys.js';
+import { cariTapak, hajatanHarian, jangkarHajatan } from '../src/jelajah/hajatan-aturan.js';
+import { HAJATAN_CANDIDATES } from '../src/game/hajatan-rules.js';
+import { SHELTER_ZONES, shelterSpotFor, findShelterAt } from '../src/game/shelter-rules.js';
 
 const read = (f) => readFileSync(new URL(`../public/peta/${f}`, import.meta.url));
 const meta = JSON.parse(read('meta.json'));
@@ -248,4 +251,43 @@ test('isi petak kejadian jalanan tetap sama dan aturannya masuk akal', () => {
   for (const jenis of Object.keys(COCOK)) assert.ok(jumlah[jenis] > 200, jenis);
   assert.ok(!COCOK.ronda({ cls: 0 }, 1), 'tidak ada pos ronda di jalan tol');
   assert.ok(!COCOK.truk({ cls: 4, unpaved: false }, 0), 'truk amblas hanya di jalan tanah');
+});
+
+const tinggiTanah = (x, z) => Math.max(0.6, peta.elevation(x, z));
+
+test('tiap daerah hajatan punya tapak di tepi jalan asli tanpa menutup jalan', () => {
+  for (const c of HAJATAN_CANDIDATES) {
+    const t = cariTapak(peta, tinggiTanah, c.id);
+    assert.ok(t, c.id);
+    const jalan = peta.nearest(t.x, t.z, 40);
+    assert.ok(jalan, `${c.id} jauh dari jalan`);
+    assert.ok(jalan.d >= KELAS[jalan.cls].half + 5.8, `${c.id} terlalu dekat jalan`);
+    assert.ok(jalan.d < 25, `${c.id} terlalu jauh dari jalan`);
+    assert.ok(Math.hypot(t.x - jangkarHajatan(peta, c.id).x, t.z - jangkarHajatan(peta, c.id).z) < 900, `${c.id} jauh dari daerahnya`);
+  }
+});
+
+test('hajatan harian: empat daerah dan selalu ada satu dekat tempat mulai', () => {
+  for (let hari = 0; hari < 40; hari++) {
+    const daftar = hajatanHarian(hari, 100 + hari * 37);
+    assert.equal(daftar.length, 4);
+    assert.equal(new Set(daftar.map((d) => d.id)).size, 4);
+    assert.ok(daftar.some((d) => d.id === 'balam'));
+  }
+});
+
+test('atap bangunan bisa dicapai tanpa tertahan tembok, juga rumah yang diperkecil', () => {
+  // Jari-jari penghalang bangunan di dunia.js; SPBU bisa dilewati.
+  const jari = { spbu: 0, masjid: 7 * 0.85, sekolah: 9 * 0.85 };
+  for (const type of ['spbu', 'warung', 'bengkel', 'ruko', 'masjid', 'sekolah', 'tembok1', 'tembok2', 'tembok3', 'panggung1', 'panggung2', 'bali']) {
+    for (const skala of [0.62, 1]) {
+      const b = { type, x: 120, z: -80, rot: 0.7, skala };
+      SHELTER_ZONES[type].spots.forEach((_, i) => assert.ok(findShelterAt(shelterSpotFor(b, i), { buildings: [b] }), `${type} ${skala}: titik neduh di luar atap`));
+      const [x0, x1, z0, z1] = SHELTER_ZONES[type].box;
+      const radius = (jari[type] ?? 4.4 * 0.85) * skala;
+      let luar = false;
+      for (let lx = x0; lx <= x1; lx += 0.2) for (let lz = Math.max(0, z0); lz <= z1; lz += 0.2) if (Math.hypot(lx, lz) * skala >= radius + 0.4) luar = true;
+      assert.ok(luar, `${type} skala ${skala}: seluruh atap tertutup tembok`);
+    }
+  }
 });

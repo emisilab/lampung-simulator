@@ -198,3 +198,52 @@ export function buildMusicPicker({
     },
   };
 }
+
+// Kartu kecil "sedang diputar" di layar. Mengembalikan fungsi yang dipanggil tiap frame.
+export function buildMusicHud(box, { onPlay, onNext, onPick }) {
+  const klik = (fn) => (e) => { e.stopPropagation(); fn(); };
+  const bars = [h('i'), h('i'), h('i')];
+  const title = h('span', { class: 'mh-title' });
+  const sub = h('span', { class: 'mh-sub' });
+  const playBtn = h('button', { type: 'button', class: 'mh-btn', title: 'Putar audio online', onclick: klik(onPlay) }, '▶');
+  const nextBtn = h('button', { type: 'button', class: 'mh-btn', title: 'Ganti lagu berikutnya (X)', onclick: klik(onNext) }, 'X ›');
+  const pickBtn = h('button', { type: 'button', class: 'mh-btn', title: 'Pilih musik kendaraan (V)', onclick: klik(onPick) }, 'V Pilih');
+  box.replaceChildren(
+    h('span', { class: 'eq', 'aria-hidden': 'true' }, ...bars),
+    h('div', { class: 'mh-info' }, title, sub),
+    h('div', { class: 'mh-btns' }, playBtn, nextBtn, pickBtn),
+  );
+  const tulis = (el, teks) => { if (el.textContent !== teks) el.textContent = teks; };
+
+  return ({ player, state, audio, hajatan, elapsed }) => {
+    const riding = player.mode !== 'foot';
+    const nearHajatan = !!(hajatan && hajatan.active && hajatan.level > 0.08);
+    box.hidden = !(riding || nearHajatan);
+    if (box.hidden) return;
+
+    const track = trackById(state.settings.rideMusic);
+    const muted = !state.settings.music || (!nearHajatan && track.id === 'mati');
+    const onlineMode = state.settings.musicSource !== 'synth';
+    const st = audio.online.status(nearHajatan ? 'hajatan' : 'main');
+    box.className = `${riding ? '' : 'foot'}${nearHajatan ? ' hajatan' : ''}${muted ? ' muted' : ''}`.trim();
+    nextBtn.hidden = !riding;
+    playBtn.hidden = !(!muted && onlineMode && st.state === 'need-click');
+
+    const badge = !onlineMode ? 'Offline' : st.state === 'playing' ? (st.mode === 'stream' ? 'Live' : 'Online') : st.state === 'loading' ? 'Menyambung...' : st.state === 'need-click' ? 'Klik ▶' : 'Sintesis';
+    if (nearHajatan) {
+      tulis(title, '♪ Hajatan · Remix Lampung');
+      tulis(sub, `${hajatan.venue.label} (${Math.round(hajatan.dist)} m) · ${badge}${riding ? '' : ' · E mampir'}`);
+    } else {
+      const deck = playerDeckTitle(player.mode, player.spec);
+      tulis(title, `♪ ${track.name}`);
+      tulis(sub, !state.settings.music ? `${deck} · Musik global mati` : track.id === 'mati' ? `${deck} · Hening` : `${deck} · ${badge} · X ganti`);
+    }
+
+    if (!muted) {
+      const beat = audio.beatLevel(nearHajatan ? 'hajatan' : 'any');
+      bars[0].style.height = `${Math.round(4 + (0.35 + 0.65 * Math.abs(Math.sin(elapsed * 7.4))) * (5 + beat * 7))}px`;
+      bars[1].style.height = `${Math.round(5 + (0.4 + 0.6 * Math.abs(Math.cos(elapsed * 9.2))) * (6 + beat * 6))}px`;
+      bars[2].style.height = `${Math.round(4 + (0.3 + 0.7 * Math.abs(Math.sin(elapsed * 6.1 + 1.1))) * (5 + beat * 7))}px`;
+    }
+  };
+}

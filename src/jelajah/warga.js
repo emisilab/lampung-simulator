@@ -1,10 +1,13 @@
 // Kehidupan di sekitar pemain: pejalan kaki, kerumunan di depan tempat, ayam, sapi, dan balon ucapan.
 import * as THREE from 'three';
+import { SHELTER_ZONES, shelterSpotFor, SHELTER_CHAT } from '../game/shelter-rules.js';
 import { person, animatePerson, sit, umbrella, motorbike, chicken, cow, box, cyl, group, bake } from '../world/models.js';
 import { KELAS, SEPI, DESA, SEDANG, NIAGA, hash } from './aturan.js';
 import { MAKS_ROMBONGAN, ramaiJalan, jumlahPejalan, jenisWarga, jenisKerumunan, SAPAAN, SERUAN, KAGET, MARAH } from './warga-aturan.js';
 
 const acak = (list) => list[Math.floor(Math.random() * list.length)];
+const HUJAN_NEDUH = 0.28; // sama dengan warga mode cerita
+const BUBAR_HUJAN = new Set(['main', 'teras', 'jamaah', 'nongkrong', 'pelajar', 'pangkalan']);
 const BAJU = [0xd9412f, 0x2f7fd0, 0x2a9d8f, 0xe9a23b, 0x7b4fa8, 0x4a7c3a, 0xcfd3d8, 0x2b3a55, 0xe2688a];
 
 // Penampilan per jenis warga.
@@ -126,6 +129,9 @@ export class Warga {
     this.jedaSapa = 0;
     this.jedaRombongan = 0;
     this.penuh = true; // isi langsung saat baru tiba di suatu tempat
+    this.slot = new Map(); // atap -> jumlah warga yang sudah menempatinya
+    this.basah = false;
+    this.jedaNeduh = 0;
   }
 
   hewan(mesh) {
@@ -224,6 +230,7 @@ export class Warga {
     const { peta, dunia } = this.game;
     const p = peta.roads[w.road].pts;
     const k = w.k, ax = p[k], az = p[k + 1], dx = p[k + 2] - ax, dz = p[k + 3] - az, len = Math.hypot(dx, dz) || 1;
+    if (w.teduh) return this.gerakTeduh(w, dt);
     const diam = w.kaget > 0 || w.ngobrol;
     if (!diam && !w.nyebrang) w.t += (w.arah * w.laju * dt) / len;
     if (w.t > 1 || w.t < 0) {
@@ -243,6 +250,82 @@ export class Warga {
     w.mesh.position.set(w.x, dunia.y(w.x, w.z) + 0.06, w.z);
     w.mesh.rotation.y = w.yaw;
     animatePerson(w.mesh, dt, diam ? 0 : w.laju);
+  }
+
+  // Atap terdekat (bangunan, pos ronda, tenda hajatan) dalam 40 m; tiap atap dibagi beberapa tempat berdiri.
+  cariAtap(w) {
+    const h = this.game.hiburan;
+    if (!h) return null;
+    let pilihan = null, dekat = 40;
+    const tenda = h.hajatan.venues.map((v) => ({ ...v, type: 'hajatan' }));
+    for (const b of [...h.nearbyShelterBuildings(w, 0), ...tenda]) {
+      const d = Math.hypot(b.x - w.x, b.z - w.z);
+      if (d < dekat && SHELTER_ZONES[b.type]) (dekat = d), (pilihan = b);
+    }
+    if (!pilihan) return null;
+    const kunci = `${Math.round(pilihan.x)},${Math.round(pilihan.z)}`, n = this.slot.get(kunci) || 0;
+    if (n >= SHELTER_ZONES[pilihan.type].spots.length) return null;
+    this.slot.set(kunci, n + 1);
+    return { ...shelterSpotFor(pilihan, n), hadap: pilihan.rot || 0 };
+  }
+
+  // Berlari ke bawah atap, menunggu di sana, lalu kembali ke tepi jalan setelah reda.
+  gerakTeduh(w, dt) {
+    const t = w.teduh, tuju = t.pulang || t;
+    const dx = tuju.x - w.x, dz = tuju.z - w.z, d = Math.hypot(dx, dz);
+    let laju = 0;
+    if (w.ngobrol) laju = 0;
+    else if (d > 0.25) {
+      laju = t.pulang ? 1.4 : 3;
+      const langkah = Math.min(d, laju * dt);
+      w.x += (dx / d) * langkah;
+      w.z += (dz / d) * langkah;
+      w.yaw = Math.atan2(dx, dz);
+    } else if (t.pulang) w.teduh = null;
+    else w.yaw = t.hadap;
+    w.mesh.position.set(w.x, this.game.dunia.y(w.x, w.z) + 0.06, w.z);
+    w.mesh.rotation.y = w.yaw;
+    animatePerson(w.mesh, dt, laju);
+  }
+
+  // Titik di tepi jalan tempat pejalan tadi berada.
+  titikAsal(w) {
+    const p = this.game.peta.roads[w.road].pts, k = w.k;
+    const dx = p[k + 2] - p[k], dz = p[k + 3] - p[k + 1], len = Math.hypot(dx, dz) || 1;
+    return { x: p[k] + dx * w.t + (dz / len) * w.posisi, z: p[k + 1] + dz * w.t - (dx / len) * w.posisi };
+  }
+
+  // Saat hujan, sebagian pejalan terus berjalan dengan payung, sisanya mencari atap.
+  aturTeduh(dt, hujan) {
+    const basah = hujan >= HUJAN_NEDUH;
+    if (basah !== this.basah) {
+      this.basah = basah;
+      this.slot.clear();
+      for (const w of this.pejalan) w.payungan = undefined;
+    }
+    this.jedaNeduh -= dt;
+    let teriak = 0;
+    for (const w of this.pejalan) {
+      if (!basah) {
+        if (w.teduh && !w.teduh.pulang) w.teduh.pulang = this.titikAsal(w);
+        continue;
+      }
+      if (w.teduh || w.ngobrol || w.payungan !== undefined) continue;
+      w.payungan = Math.random() < 0.3;
+      if (w.payungan) continue;
+      const atap = this.cariAtap(w);
+      if (!atap) {
+        w.payungan = true;
+        continue;
+      }
+      Object.assign(w, { teduh: atap, gx: 0, gz: 0, nyebrang: 0, posisi: w.sisi * w.jarakTepi });
+      if (teriak++ < 2 && Math.hypot(w.x - this.game.pl.x, w.z - this.game.pl.z) < 36) this.ucap(w, acak(SHELTER_CHAT.rush));
+    }
+    if (basah && this.jedaNeduh <= 0) {
+      this.jedaNeduh = 7 + Math.random() * 8;
+      const dekat = this.pejalan.find((w) => w.teduh && Math.hypot(w.x - this.game.pl.x, w.z - this.game.pl.z) < 18);
+      if (dekat) this.ucap(dekat, acak(SHELTER_CHAT.huddle));
+    }
   }
 
   payung(w, buka) {
@@ -303,6 +386,7 @@ export class Warga {
     const hujan = this.game.weather?.rain ?? 0;
     // Saat hujan lebih sedikit yang keluar, dan sebagian berpayung.
     const target = Math.round(jumlahPejalan(ramaiJalan(peta.densityAt(pl.x, pl.z), pl.road?.cls), state.jam) * (1 - hujan * 0.55));
+    this.aturTeduh(dt, hujan);
     const coba = this.penuh ? 400 : 4;
     for (let n = 0; n < coba && this.pejalan.length < target; n++) this.munculkan(this.penuh);
     this.penuh = false;
@@ -316,7 +400,11 @@ export class Warga {
         continue;
       }
       w.kaget -= dt;
-      this.payung(w, hujan > 0.25 && w.jenis !== 'anak' && w.jenis !== 'petani');
+      this.payung(w, hujan > 0.25 && !w.teduh && w.jenis !== 'anak' && w.jenis !== 'petani');
+      if (w.teduh) {
+        this.gerak(w, dt);
+        continue;
+      }
       const dx = w.x - pl.x, dz = w.z - pl.z;
       const depan = dx * fx + dz * fz, samping = Math.abs(dx * fz - dz * fx);
       // Warga menghindar kalau melihat motor datang, tapi tidak sempat kalau terlalu kencang.
@@ -362,7 +450,7 @@ export class Warga {
       if (pakai.size >= MAKS_ROMBONGAN) break;
       const jenis = jenisKerumunan(s.type, state.jam, hash(Math.round(s.x), Math.round(s.z) + Math.floor(jam)));
       // Kegiatan di tempat terbuka bubar saat hujan.
-      if (!jenis || ((jenis === 'main' || jenis === 'teras' || jenis === 'jamaah') && this.game.weather?.rain > 0.3)) continue;
+      if (!jenis || (BUBAR_HUJAN.has(jenis) && this.game.weather?.rain >= HUJAN_NEDUH)) continue;
       const kunci = `${Math.round(s.x)},${Math.round(s.z)},${jenis}`;
       pakai.add(kunci);
       if (!this.rombongan.has(kunci)) {

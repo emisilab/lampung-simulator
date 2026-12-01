@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { BUILDINGS, PLANTS, DETAILS } from '../world/prefabs.js';
 import { surface } from '../world/shading.js';
 import { toWorld } from '../game/home-rules.js';
+import { SHELTER_ZONES } from '../game/shelter-rules.js';
 import { groundTexture, asphaltTexture, dirtTexture } from '../world/textures.js';
 import { fbm } from '../core/math.js';
 import { PETAK } from './peta.js';
@@ -112,6 +113,7 @@ export class Dunia {
     this.center = null;
     this.farAt = null;
     this.blockers = []; // [x, z, r] area bangunan khusus
+    this.tambahan = new Map(); // penghalang benda sementara, misalnya tiang tenda hajatan
     this.warna = new THREE.Color();
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), new THREE.MeshPhongMaterial({ color: 0x1597b8, specular: 0x88ccdd, shininess: 60 }));
     sea.rotation.x = -Math.PI / 2;
@@ -197,7 +199,7 @@ export class Dunia {
     const ox = i * PETAK, oz = j * PETAK;
     const group = new THREE.Group();
     group.position.set(ox, 0, oz);
-    const chunk = { i, j, group, solids: [], holes: [], services: [], houses: [], spots: [], casters: [] };
+    const chunk = { i, j, group, solids: [], holes: [], services: [], houses: [], spots: [], teduh: [], casters: [] };
     const local = (x, z, lift = 0) => [x - ox, this.y(x, z) + lift, z - oz];
 
     // Tanah
@@ -398,6 +400,7 @@ export class Dunia {
             else if (rumah && padat >= DESA && hash(id + 53, step * 2 + side) < (padat === DESA ? 0.55 : 0.35)) addSpot('teras', x, z, side, yaw);
             else if (rumah && r.cls <= 5) perabot(x, z, side, spec.half, yaw, hash(id + 59, step * 2 + side));
             const bangunan = { x: bxp, z: bzp, rot: yaw, y: this.y(bxp, bzp), skala: size };
+            if (SHELTER_ZONES[type]) chunk.teduh.push({ ...bangunan, type });
             if (rumah) chunk.houses.push({ ...bangunan, type });
             if (spbu) for (const [lx, lz, r2] of prefab(BUILDINGS, 'spbu').solids) {
               const p = toWorld(bangunan, lx * size, lz * size);
@@ -422,7 +425,7 @@ export class Dunia {
             const acak = hash(id + 61 + side, step);
             if (acak > 0.45) continue;
             const off = side * (spec.half + 1.4 + acak * 7), gx = x + dz * off, gz = z - dx * off;
-            if (clearOfRoads(gx, gz, 0.9) && this.peta.elevation(gx, gz) >= 1.5) place(PLANTS, 'rumput', gx, gz, acak * 31, [0.8 + acak, 0.8 + acak, 0.8 + acak]);
+            if (clearOfRoads(gx, gz, 0.9) && free(gx, gz, 0.2) && this.peta.elevation(gx, gz) >= 1.5) place(PLANTS, 'rumput', gx, gz, acak * 31, [0.8 + acak, 0.8 + acak, 0.8 + acak]);
           }
           if (r.cls <= 3 && step % 18 === 5) {
             const off = spec.half + 1.2, px = x + dz * off, pz = z - dx * off;
@@ -463,6 +466,7 @@ export class Dunia {
         chunk.solids.push({ x, z, r: 4.2 * size });
         place(BUILDINGS, type, x, z, yaw, [size, size, size]);
         const belakang = { x, z, rot: yaw, y: this.y(x, z), skala: size };
+        chunk.teduh.push({ ...belakang, type });
         if (type === 'warung') chunk.services.push({ type, bangunan: belakang, x, z });
         else chunk.houses.push({ ...belakang, type });
       }
@@ -533,14 +537,7 @@ export class Dunia {
           if (!this.chunks.has(`${ci + a},${cj + b}`)) this.queue.push([ci + a, cj + b, a * a + b * b]);
       this.queue.sort((p, q) => p[2] - q[2]);
       for (const [key, chunk] of this.chunks)
-        if (Math.max(Math.abs(chunk.i - ci), Math.abs(chunk.j - cj)) > RADIUS + 1) {
-          this.scene.remove(chunk.group);
-          chunk.group.traverse((o) => {
-            if (o.isInstancedMesh) o.dispose();
-            else if (o.isMesh || o.isLineSegments) o.geometry.dispose();
-          });
-          this.chunks.delete(key);
-        }
+        if (Math.max(Math.abs(chunk.i - ci), Math.abs(chunk.j - cj)) > RADIUS + 1) this.buang(key, chunk);
     }
     for (let n = 0; n < budget && this.queue.length; n++) {
       const [i, j] = this.queue.shift();
@@ -548,6 +545,33 @@ export class Dunia {
     }
     this.sea.position.x = x;
     this.sea.position.z = z;
+  }
+
+  buang(key, chunk) {
+    this.scene.remove(chunk.group);
+    chunk.group.traverse((o) => {
+      if (o.isInstancedMesh) o.dispose();
+      else if (o.isMesh || o.isLineSegments) o.geometry.dispose();
+    });
+    this.chunks.delete(key);
+  }
+
+  // Petak yang sudah jadi dan menyentuh lingkaran ini dibangun lagi (setelah tapaknya berubah).
+  bangunUlang(x, z, r) {
+    for (const [key, chunk] of [...this.chunks]) {
+      const dx = Math.max(chunk.i * PETAK - x, 0, x - (chunk.i + 1) * PETAK);
+      const dz = Math.max(chunk.j * PETAK - z, 0, z - (chunk.j + 1) * PETAK);
+      if (Math.hypot(dx, dz) > r) continue;
+      const { i, j } = chunk;
+      this.buang(key, chunk);
+      this.build(i, j);
+    }
+  }
+
+  // Semua penghalang di sekitar titik ini.
+  *penghalang(x, z) {
+    for (const chunk of this.around(x, z)) yield* chunk.solids;
+    for (const daftar of this.tambahan.values()) yield* daftar;
   }
 
   around(x, z) {

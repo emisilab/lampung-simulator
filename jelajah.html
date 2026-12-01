@@ -43,6 +43,10 @@
     #banner.play { animation: spanduk 4.2s ease forwards; }
     @keyframes spanduk { 0% { opacity: 0; } 10%, 82% { opacity: 1; } 100% { opacity: 0; } }
     .toast.fact { border-color: #f2b928; }
+    #music-hud[hidden], #shelter-tag[hidden] { display: none; }
+    /* Kartu musik berada di atas kotak laju dan bensin. */
+    #hud #music-hud { right: 12px; bottom: 112px; }
+    #hud #shelter-tag { justify-self: start; }
     .kartu h3 { margin: 14px 0 6px; }
     #banner b { display: block; font-size: 34px; }
     #banner span { font-size: 16px; }
@@ -86,10 +90,11 @@
       <div class="kotak"><div id="daerah"></div><div id="jalan"></div><div id="kelas"></div><div id="lingkungan"></div></div>
       <div class="kotak" id="status"></div>
       <div class="kotak" id="misi"></div>
+      <div id="shelter-tag" hidden></div>
     </div>
     <div id="kanan">
       <canvas id="mini" width="220" height="220"></canvas>
-      <small>J cerita & order · M peta · H aturan · C karakter<br>F turun/naik · K klakson · N suara · V cuaca</small>
+      <small>J cerita & order · M peta · H aturan · C karakter<br>F turun/naik · K klakson · V musik · X ganti lagu<br>U berteduh · Z ke jalan · N suara · O cuaca</small>
       <small><a class="kembali" href="./index.html">← Mode cerita</a></small>
     </div>
     <div id="meter" class="kotak">
@@ -98,6 +103,7 @@
       <label>Kondisi <meter id="kondisi" min="0" max="100" low="30" high="60" optimum="95" value="100"></meter></label>
     </div>
     <div id="prompt"></div>
+    <div id="music-hud" hidden></div>
     <div id="banner"></div>
   </div>
   <div id="toasts"></div>

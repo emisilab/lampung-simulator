@@ -99,11 +99,13 @@ export const SHELTER_BUILDING_TYPES = Object.keys(SHELTER_ZONES).filter((k) => k
 export function toLocalShelter(b, x, z) {
   const dx = x - b.x, dz = z - b.z;
   const c = Math.cos(b.rot || 0), s = Math.sin(b.rot || 0);
-  return { x: dx * c - dz * s, z: dx * s + dz * c };
+  const k = b.skala || 1; // bangunan yang diperkecil (rumah gang di peta 1:1)
+  return { x: (dx * c - dz * s) / k, z: (dx * s + dz * c) / k };
 }
 
-export function toWorldShelter(b, lx, lz) {
+export function toWorldShelter(b, x, z) {
   const c = Math.cos(b.rot || 0), s = Math.sin(b.rot || 0);
+  const lx = x * (b.skala || 1), lz = z * (b.skala || 1);
   return { x: b.x + lx * c + lz * s, z: b.z - lx * s + lz * c };
 }
 

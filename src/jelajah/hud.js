@@ -99,12 +99,13 @@ export class Hud {
         'Tabrakan dan lubang mengurangi kondisi motor; lubang aman kalau dilewati di bawah ±40 km/jam. Servis di bengkel seperti di mode cerita: parkir, turun (F), lalu temui montirnya (E); jauh dari bengkel, tekan B untuk tukang tambal. Warung, toko, dan kios SPBU menjual jajanan penambah tenaga. Isi bensin seperti di mode cerita: berhenti di depan pompa SPBU (isi penuh) atau warung eceran (sebotol), lalu tekan E. Satu tangki ±180 km.',
         'F untuk turun dari motor, naik lagi, atau memanggilnya. C membuka studio karakter dan Si Jalu; karaktermu sama dengan di mode cerita. Saat berjalan kaki, tekan E untuk menyapa warga, petugas SPBU, atau mengetok pintu rumah.',
         'Kendaraan warga di pekarangan bisa dipinjam, dan kendaraan di jalan bisa dicegat (F saat berjalan kaki). Meminjam baik-baik menambah nama baik; merampas menjatuhkannya dan membuat warga mengejar. Sewaan yang ditinggal jauh kembali sendiri ke pemiliknya. Kendaraan lain tidak ikut tersimpan.',
+        'Musik kendaraan, hajatan, dan berteduh sama dengan mode cerita. V memilih lagu, X menggantinya. Saat hujan, berdiri di bawah atap warung, teras, SPBU, pos ronda, atau tenda hajatan lalu tekan U. Ada empat hajatan tiap hari, salah satunya dekat tempat mulai; lokasinya ada di peta (M), dan rutenya bisa dipasang dari panel musik (V).',
         'Motor dilarang masuk tol, jadi rute tidak lewat tol.',
         'Pelan-pelan di permukiman. Tekan K untuk klakson. Menyenggol warga di atas ±13 km/jam membuatmu membayar biaya berobat dan kehilangan XP.',
         'Malam hari di ruas sepi rawan begal. Kalau tersusul, motormu benar-benar dirampas: lapor, tanya 2 saksi, cari persembunyiannya, lalu telepon polisi dalam 20 menit. Jangan melawan.',
         `Pangkat: ${PANGKAT.map(([xp, n]) => `${n} (${xp} XP)`).join(' → ')}.`,
       ].map((t) => el('li', { textContent: t }))),
-      el('p', { textContent: 'WASD gerak · Shift gas penuh · Spasi rem tangan · Q/R putar kamera · U kembali ke jalan · M peta · J cerita & order · P foto · T ganti waktu · K klakson · N suara · C karakter & motor · V cuaca · F turun, naik, atau panggil motor · E aksi · B antar bensin atau panggil montir saat mogok · H aturan' }),
+      el('p', { textContent: 'WASD gerak · Shift gas penuh · Spasi rem tangan · Q/R putar kamera · Z kembali ke jalan · U berteduh · V musik · X ganti lagu · M peta · J cerita & order · P foto · T ganti waktu · K klakson · N suara · C karakter & motor · O cuaca · F turun, naik, atau panggil motor · E aksi · B antar bensin atau panggil montir saat mogok · H aturan' }),
       el('button', { className: 'utama', textContent: 'Gas!', onclick: () => this.close() }));
   }
 
@@ -154,6 +155,13 @@ export class Hud {
     const canvas = el('canvas', { width: size, height: size, className: 'provinsi' });
     const c = canvas.getContext('2d');
     c.drawImage(this.base, 0, 0);
+    const hajatan = game.hiburan.hajatan.activeList();
+    for (const hj of hajatan) {
+      c.fillStyle = hj.musicActive ? '#e6399b' : '#8a6b8c';
+      c.beginPath();
+      c.arc(X(hj.x), Y(hj.z), 6, 0, 7);
+      c.fill();
+    }
     const info = game.info();
     if (info.rute) this.garis(c, info.rute.points, X, Y, '#ff4fd8', 3);
     c.font = 'bold 13px sans-serif';
@@ -172,6 +180,12 @@ export class Hud {
     const daftar = el('div', { className: 'tempat' }, ...this.tempat.map((t) => {
       const d = Math.hypot(t.x - game.pl.x, t.z - game.pl.z) / 1000;
       return el('button', { disabled: !bebas, textContent: `${t.nama} · ${d.toFixed(1)} km`, onclick: () => (this.close(), game.teleport(t.x, t.z), this.banner(t.nama, 'Lompat jelajah')) });
+    }));
+    daftar.prepend(...hajatan.map((hj) => {
+      const d = Math.hypot(hj.x - game.pl.x, hj.z - game.pl.z) / 1000;
+      const v = game.hiburan.hajatan.venues.find((k) => k.id === hj.id);
+      const depan = game.hiburan.hajatan.entranceOf(v);
+      return el('button', { disabled: !bebas, textContent: `♪ Hajatan ${hj.label} · ${d.toFixed(1)} km`, onclick: () => (this.close(), game.teleport(depan.x, depan.z), this.banner(hj.title, hj.label)) });
     }));
     const geo = unproject(game.pl.x, game.pl.z);
     this.frame('Peta Lampung 1:1',
@@ -244,6 +258,13 @@ export class Hud {
       c.arc(X(info.lingkaran.x), Y(info.lingkaran.z), info.lingkaran.r * scale, 0, 7);
       c.fill();
       c.stroke();
+    }
+    for (const v of game.hiburan.hajatan.venues) {
+      if (Math.hypot(v.x - pl.x, v.z - pl.z) > range) continue;
+      c.fillStyle = '#e6399b';
+      c.beginPath();
+      c.arc(X(v.x), Y(v.z), 7, 0, 7);
+      c.fill();
     }
     if (info.tujuan) {
       let x = X(info.tujuan.x), y = Y(info.tujuan.z);

@@ -22,9 +22,9 @@ import { UI, h } from './ui/ui.js';
 import { GameMap } from './ui/map.js';
 import { buildPustaka } from './ui/pustaka.js';
 import { buildCustomizer } from './ui/customizer.js';
-import { buildMusicPicker } from './ui/music-ui.js';
-import { trackById, playerDeckTitle, normalizeRideMusic, normalizeMusicSource } from './core/music.js';
-import { isRaining } from './game/shelter-rules.js';
+import { buildMusicPicker, buildMusicHud } from './ui/music-ui.js';
+import { trackById, normalizeRideMusic, normalizeMusicSource } from './core/music.js';
+import { buildTeduhHud } from './game/aksi-bersama.js';
 import { characterMods, statBudget, normalizeCharacter, PRESETS } from './game/character.js';
 
 const $ = (s) => document.querySelector(s);
@@ -54,8 +54,8 @@ let world, sky, weather, effects, baseFog = 600, player, rig, life, game, map, s
 let mode = 'title';
 let paused = false;
 let musicPickerOpen = false;
-let musicHudNodes = null;
-let shelterHudNodes = null;
+let musicHud = null;
+let teduhHud = null;
 let elapsed = 0;
 let saveTimer = 0;
 let miniTimer = 0;
@@ -543,107 +543,17 @@ function hud(target) {
 }
 
 function updateShelterHud() {
-  const el = $('#shelter-tag');
-  if (!el) return;
-  const raining = isRaining(weather.rain);
-  const show = raining || game.shelteringSit;
-  el.hidden = !show;
-  if (!show) return;
-  if (!shelterHudNodes) {
-    const text = h('span');
-    const btn = h('button', {
-      type: 'button',
-      onclick: (e) => {
-        e.stopPropagation();
-        if (!ui.busy) game.openShelterMenu();
-      },
-    });
-    el.replaceChildren(text, btn);
-    shelterHudNodes = { text, btn };
-  }
-  const sh = game.shelter;
-  el.className = sh ? 'safe' : '';
-  const msg = sh
-    ? (game.shelteringSit ? `☂ Duduk berteduh · ${sh.name}` : `☂ Berteduh · ${sh.name}`)
-    : (player.mode === 'motor' && player.spec.twoWheel && weather.rain > 0.35
-      ? '☔ Hujan · Pakai ponco (cari atap)'
-      : '☔ Kehujanan · Cari tempat neduh');
-  const btnTxt = sh ? 'U Neduh' : 'U Cari Atap';
-  if (shelterHudNodes.text.textContent !== msg) shelterHudNodes.text.textContent = msg;
-  if (shelterHudNodes.btn.textContent !== btnTxt) shelterHudNodes.btn.textContent = btnTxt;
+  teduhHud ||= buildTeduhHud($('#shelter-tag'), () => { if (!ui.busy) game.openShelterMenu(); });
+  teduhHud({ player, rain: weather.rain, shelter: game.shelter, sitting: game.shelteringSit });
 }
 
 function updateMusicHud() {
-  const box = $('#music-hud');
-  if (!box) return;
-  const riding = player.mode !== 'foot';
-  const hj = game.hajatan?.nearest;
-  const nearHajatan = !!(hj && hj.active && hj.level > 0.08);
-  const show = riding || nearHajatan;
-  box.hidden = !show;
-  if (!show) return;
-
-  if (!musicHudNodes) {
-    const bars = [h('i'), h('i'), h('i')];
-    const title = h('span', { class: 'mh-title' });
-    const sub = h('span', { class: 'mh-sub' });
-    const playBtn = h('button', {
-      type: 'button',
-      class: 'mh-btn',
-      title: 'Putar audio online',
-      onclick: (e) => { e.stopPropagation(); audio.unlock(); audio.online.kickAll(); },
-    }, '▶');
-    const nextBtn = h('button', {
-      type: 'button',
-      class: 'mh-btn',
-      title: 'Ganti lagu berikutnya (X)',
-      onclick: (e) => { e.stopPropagation(); if (!ui.busy) { audio.unlock(); game.cycleRideMusic(1); audio.online.kickAll(); } },
-    }, 'X ›');
-    const pickBtn = h('button', {
-      type: 'button',
-      class: 'mh-btn',
-      title: 'Pilih musik kendaraan (V)',
-      onclick: (e) => { e.stopPropagation(); if (!ui.busy) openMusicPicker(); },
-    }, 'V Pilih');
-    box.replaceChildren(
-      h('span', { class: 'eq', 'aria-hidden': 'true' }, ...bars),
-      h('div', { class: 'mh-info' }, title, sub),
-      h('div', { class: 'mh-btns' }, playBtn, nextBtn, pickBtn),
-    );
-    musicHudNodes = { bars, title, sub, playBtn, nextBtn };
-  }
-
-  const track = trackById(state.settings.rideMusic);
-  const muted = !state.settings.music || (!nearHajatan && track.id === 'mati');
-  const onlineMode = state.settings.musicSource !== 'synth';
-  const st = audio.online.status(nearHajatan ? 'hajatan' : 'main');
-  const needClick = !muted && onlineMode && st.state === 'need-click';
-  box.className = `${riding ? '' : 'foot'}${nearHajatan ? ' hajatan' : ''}${muted ? ' muted' : ''}`.trim();
-  musicHudNodes.nextBtn.hidden = !riding;
-  musicHudNodes.playBtn.hidden = !needClick;
-
-  const badge = !onlineMode ? 'Offline' : st.state === 'playing' ? (st.mode === 'stream' ? 'Live' : 'Online') : st.state === 'loading' ? 'Menyambung...' : st.state === 'need-click' ? 'Klik ▶' : 'Sintesis';
-
-  if (nearHajatan) {
-    const titleTxt = `♪ Hajatan · Remix Lampung`;
-    const subTxt = `${hj.venue.label} (${Math.round(hj.dist)} m) · ${badge}${riding ? '' : ' · E mampir'}`;
-    if (musicHudNodes.title.textContent !== titleTxt) musicHudNodes.title.textContent = titleTxt;
-    if (musicHudNodes.sub.textContent !== subTxt) musicHudNodes.sub.textContent = subTxt;
-  } else {
-    const deck = playerDeckTitle(player.mode, player.spec);
-    const titleTxt = `♪ ${track.name}`;
-    const subTxt = !state.settings.music ? `${deck} · Musik global mati` : track.id === 'mati' ? `${deck} · Hening` : `${deck} · ${badge} · X ganti`;
-    if (musicHudNodes.title.textContent !== titleTxt) musicHudNodes.title.textContent = titleTxt;
-    if (musicHudNodes.sub.textContent !== subTxt) musicHudNodes.sub.textContent = subTxt;
-  }
-
-  if (!muted) {
-    const beat = audio.beatLevel(nearHajatan ? 'hajatan' : 'any');
-    const t = elapsed;
-    musicHudNodes.bars[0].style.height = `${Math.round(4 + (0.35 + 0.65 * Math.abs(Math.sin(t * 7.4))) * (5 + beat * 7))}px`;
-    musicHudNodes.bars[1].style.height = `${Math.round(5 + (0.4 + 0.6 * Math.abs(Math.cos(t * 9.2))) * (6 + beat * 6))}px`;
-    musicHudNodes.bars[2].style.height = `${Math.round(4 + (0.3 + 0.7 * Math.abs(Math.sin(t * 6.1 + 1.1))) * (5 + beat * 7))}px`;
-  }
+  musicHud ||= buildMusicHud($('#music-hud'), {
+    onPlay: () => { audio.unlock(); audio.online.kickAll(); },
+    onNext: () => { if (!ui.busy) { audio.unlock(); game.cycleRideMusic(1); audio.online.kickAll(); } },
+    onPick: () => { if (!ui.busy) openMusicPicker(); },
+  });
+  musicHud({ player, state, audio, hajatan: game.hajatan?.nearest, elapsed });
 }
 
 function step(dt) {

@@ -29,12 +29,11 @@ function duniaPemain(dunia, peta) {
     *contacts(p, radius) {
       // Di jalan sempit, bangunan tidak boleh menutup jalan.
       if (jalan(p.x, p.z)) return;
-      for (const chunk of dunia.around(p.x, p.z))
-        for (const s of chunk.solids) {
-          if (s.lewat) continue;
-          const dx = p.x - s.x, dz = p.z - s.z, d = Math.hypot(dx, dz), depth = s.r + radius - d;
-          if (depth > 0 && d > 0.01) yield { nx: dx / d, nz: dz / d, depth, material: 'tembok' };
-        }
+      for (const s of dunia.penghalang(p.x, p.z)) {
+        if (s.lewat) continue;
+        const dx = p.x - s.x, dz = p.z - s.z, d = Math.hypot(dx, dz), depth = s.r + radius - d;
+        if (depth > 0 && d > 0.01) yield { nx: dx / d, nz: dz / d, depth, material: 'tembok' };
+      }
     },
   };
 }
