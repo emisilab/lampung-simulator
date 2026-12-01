@@ -9,6 +9,8 @@ import { groundTexture, asphaltTexture, dirtTexture } from '../world/textures.js
 import { fbm } from '../core/math.js';
 import { PETAK } from './peta.js';
 import { KELAS, ISI, hash, pilih, kondisi, MULUS, RETAK, RUSAK, TANAH, SEPI, DESA, SEDANG, PADAT, NIAGA } from './aturan.js';
+import { sudutTapak, titikUji, bertumpuk, semuaDi, didalamTapak, JARAK_DEPAN } from './tapak.js';
+import { simpangBerlampu, sumbuArah } from './lampu-aturan.js';
 
 const RADIUS = 2; // petak detail di tiap arah
 const GROUND_STEP = 25;
@@ -32,19 +34,16 @@ function prefab(set, name) {
   return cache.get(key);
 }
 
-// Gedung bertingkat untuk pusat kota: tinggi diatur lewat skala instance (1 unit = 1 lantai).
-function gedung() {
-  const parts = [];
-  const add = (w, h, d, hex, y) => {
+// Geometri sederhana dari beberapa kotak berwarna yang digabung jadi satu.
+function rakit(daftar) {
+  const parts = daftar.map(([w, h, d, hex, x, y, z]) => {
     const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
-    g.translate(0, y, 0);
+    g.translate(x, y, z);
     const c = new THREE.Color(hex), n = g.attributes.position.count, col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    parts.push(g);
-  };
-  add(9, 0.55, 8, 0xd9d4c8, 0.275);
-  add(8.7, 0.45, 7.7, 0x3f6076, 0.775);
+    return g;
+  });
   const merged = new THREE.BufferGeometry();
   for (const name of ['position', 'normal', 'color']) {
     const arr = new Float32Array(parts.reduce((n, g) => n + g.attributes[name].array.length, 0));
@@ -54,7 +53,50 @@ function gedung() {
   }
   return merged;
 }
-const gedungGeo = gedung();
+
+// Gedung bertingkat untuk pusat kota: tinggi diatur lewat skala instance (1 unit = 1 lantai).
+const gedungGeo = rakit([[9, 0.55, 8, 0xd9d4c8, 0, 0.275, 0], [8.7, 0.45, 7.7, 0x3f6076, 0, 0.775, 0]]);
+
+// Tiang lampu lalu lintas: +z menghadap pengemudi yang datang. Lensa menyala dibuat terpisah (lihat LENSA_Y).
+const TINGGI_KOTAK_LAMPU = 5.1;
+const LENSA_Y = { merah: TINGGI_KOTAK_LAMPU + 0.5, kuning: TINGGI_KOTAK_LAMPU, hijau: TINGGI_KOTAK_LAMPU - 0.5 };
+const tiangLalinGeo = rakit([
+  [0.18, 4.4, 0.18, 0x3a3d44, 0, 2.2, 0], [0.4, 0.3, 0.4, 0x2b2d33, 0, 0.15, 0],
+  [0.62, 1.7, 0.42, 0x1f2126, 0, TINGGI_KOTAK_LAMPU, 0.05], [0.8, 1.9, 0.06, 0xf2f2ee, 0, TINGGI_KOTAK_LAMPU, -0.2],
+  [0.4, 0.4, 0.05, 0x101114, 0, LENSA_Y.merah, 0.27], [0.4, 0.4, 0.05, 0x101114, 0, LENSA_Y.kuning, 0.27], [0.4, 0.4, 0.05, 0x101114, 0, LENSA_Y.hijau, 0.27],
+]);
+const lensaGeo = new THREE.BoxGeometry(0.34, 0.34, 0.05);
+const lensaMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const WARNA_LAMPU = { merah: 0xff3b30, kuning: 0xffc933, hijau: 0x35d46a };
+
+// Kotak alas tiap bangunan [x0, x1, z0, z1] dari geometrinya; +z adalah muka depan yang menghadap jalan.
+const kotakCache = new Map();
+function kotak(type) {
+  if (!kotakCache.has(type)) {
+    const made = prefab(BUILDINGS, type), geo = made.body || made.geometry || made;
+    geo.computeBoundingBox();
+    const b = geo.boundingBox;
+    kotakCache.set(type, [b.min.x, b.max.x, b.min.z, b.max.z]);
+  }
+  return kotakCache.get(type);
+}
+const KOTAK_GEDUNG = [-4.5, 4.5, -4, 4];
+
+// Vektor geser tepi jalan di sambungan dua ruas (a = ruas sebelumnya, b = sesudahnya; salah satu boleh kosong):
+// rata-rata normal keduanya diperpanjang 1/cos(setengah sudut) supaya lebar pita tetap. Sudut terlalu tajam dibatasi.
+function miterTepi(a, b) {
+  const normal = (v) => {
+    const l = Math.hypot(v[0], v[1]) || 1;
+    return [v[1] / l, -v[0] / l];
+  };
+  const ada = (v) => v && Math.hypot(v[0], v[1]) >= 0.2;
+  if (!ada(a)) return normal(b || a);
+  if (!ada(b)) return normal(a);
+  const na = normal(a), nb = normal(b), d = 1 + na[0] * nb[0] + na[1] * nb[1];
+  if (d < 0.35) return nb;
+  const mx = (na[0] + nb[0]) / d, mz = (na[1] + nb[1]) / d, l = Math.hypot(mx, mz);
+  return l > 1.9 ? [(mx * 1.9) / l, (mz * 1.9) / l] : [mx, mz];
+}
 
 class Quads {
   constructor() {
@@ -260,12 +302,35 @@ export class Dunia {
       return best;
     };
     const clearOfRoads = (x, z, gap) => (roadside(x, z)?.gap ?? Infinity) >= gap;
+    chunk.roadside = roadside;
+    const tapaks = (chunk.tapaks = []); // tapak bangunan yang sudah berdiri di petak ini
     const free = (x, z, r) => !chunk.solids.some((s) => Math.hypot(s.x - x, s.z - z) < s.r + r)
-      && !this.blockers.some(([bx, bz, br]) => Math.hypot(bx - x, bz - z) < br + r);
+      && !this.blockers.some(([bx, bz, br]) => Math.hypot(bx - x, bz - z) < br + r)
+      && !tapaks.some((t) => Math.hypot(t.cx - x, t.cz - z) < t.rad + r && didalamTapak(t, x, z, r));
 
-    // Tempat orang berkumpul di tepi jalan, tidak saling bertumpuk.
-    const spotAt = (type, sx, sz, yaw) => {
-      if (clearOfRoads(sx, sz, 1.2) && !chunk.spots.some((o) => Math.hypot(o.x - sx, o.z - sz) < 4.5)) chunk.spots.push({ type, x: sx, z: sz, yaw });
+    // Pasang tapak bangunan kalau seluruhnya di dalam petak ini, di luar aspal (semua sudut dan sisi sedikitnya
+    // `celah` m dari tepi jalan), di darat, dan tidak menimpa bangunan atau kerumunan lain.
+    const letakkanTapak = (kb, cx, cz, yaw, skala, celah) => {
+      const luas = sudutTapak(kb, cx, cz, yaw, skala);
+      if (!semuaDi(luas, ox, ox + PETAK, oz, oz + PETAK)) return null;
+      for (const [px, pz] of titikUji(luas)) if (!clearOfRoads(px, pz, celah) || peta.elevation(px, pz) < 1.5) return null;
+      const rad = (Math.hypot(kb[1] - kb[0], kb[3] - kb[2]) / 2) * skala, lebar = sudutTapak(kb, cx, cz, yaw, skala, 0.35);
+      if (this.blockers.some(([bx, bz, br]) => Math.hypot(bx - cx, bz - cz) < br + rad)) return null;
+      if (tapaks.some((t) => Math.hypot(t.cx - cx, t.cz - cz) < t.rad + rad + 2.5 && bertumpuk(t.sudut, lebar))) return null;
+      const tapak = { cx, cz, yaw, rad, c: Math.cos(yaw), s: Math.sin(yaw), kotak: kb.map((v) => v * skala), sudut: lebar };
+      if (chunk.spots.some((o) => didalamTapak(tapak, o.x, o.z, 1.2))) return null;
+      tapaks.push(tapak);
+      return tapak;
+    };
+
+    // Kelompok orang di depan bangunan: beberapa titik uji harus di luar aspal dan di luar tembok, tidak bertumpuk.
+    const spotAt = (type, sx, sz, yaw, celah = 0.8) => {
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      for (const [lx, lz] of [[-2.2, 0.3], [0, 0.3], [2.2, 0.3], [0, 1]]) {
+        const x = sx + lx * c + lz * s, z = sz - lx * s + lz * c;
+        if (!clearOfRoads(x, z, celah) || tapaks.some((t) => didalamTapak(t, x, z, 0.2))) return;
+      }
+      if (!chunk.spots.some((o) => Math.hypot(o.x - sx, o.z - sz) < 4.5)) chunk.spots.push({ type, x: sx, z: sz, yaw });
     };
 
     // Jalan: pita per potongan 10 m, lalu bangunan dan tiang di tepinya.
@@ -277,14 +342,24 @@ export class Dunia {
       if (len < 0.5) continue;
       const dx = (bx - ax) / len, dz = (bz - az) / len;
       const half = spec.half, lift = 0.16 + (7 - r.cls) * 0.012;
-      const at = (s, off, up = lift) => local(ax + dx * s + dz * off, az + dz * s - dx * off, up);
+      // Tepi pita di tiap sambungan ruas memakai satu garis miter bersama, jadi tikungan tidak berlubang atau bertumpuk.
+      const awalRuas = k === 0, akhirRuas = k + 4 >= p.length;
+      const [msx, msz] = miterTepi(awalRuas ? null : [p[k] - p[k - 2], p[k + 1] - p[k - 1]], [dx, dz]);
+      const [mex, mez] = miterTepi([dx, dz], akhirRuas ? null : [p[k + 4] - bx, p[k + 5] - bz]);
+      const titik = (s, off) => {
+        const t = s / len;
+        return [ax + dx * s + (msx + (mex - msx) * t) * off, az + dz * s + (msz + (mez - msz) * t) * off];
+      };
+      const at = (s, off, up = lift) => local(...titik(s, off), up);
       const pieces = Math.ceil(len / 6);
       for (let s = 0; s < pieces; s++) {
         const s0 = (len * s) / pieces, s1 = (len * (s + 1)) / pieces, mid = (s0 + s1) / 2;
         if (!inside(ax + dx * mid, az + dz * mid)) continue;
         const along = run + mid;
         const state = kondisi(id, along, r.cls, r.unpaved);
-        const strip = (l, rr, hex, shade = 1, up = lift, ke = state === TANAH ? tanah : road) => ke.quad(at(s0 - 0.3, l, up), at(s0 - 0.3, rr, up), at(s1 + 0.3, l, up), at(s1 + 0.3, rr, up), hex, shade);
+        // Antarpotongan sedikit tumpang tindih; ujung ruas tepat di garis miter.
+        const a0 = s === 0 ? s0 : s0 - 0.3, a1 = s === pieces - 1 ? s1 : s1 + 0.3;
+        const strip = (l, rr, hex, shade = 1, up = lift, ke = state === TANAH ? tanah : road) => ke.quad(at(a0, l, up), at(a0, rr, up), at(a1, l, up), at(a1, rr, up), hex, shade);
         const shade = 0.94 + hash(id, Math.floor(along / 10)) * 0.12;
         const base = state === TANAH ? 0x9b5b35 : state === RUSAK ? 0x6a625a : state === RETAK ? 0x53514f : r.cls >= 6 ? 0x8d8a83 : 0x3f4249;
         strip(-half, half, base, shade);
@@ -323,22 +398,41 @@ export class Dunia {
             };
             ring(1.35, 0x8a7a66, lift + 0.018); // kerikil lepas di bibir lubang
             ring(1, wet ? 0x5a4a38 : 0x34291f, lift + 0.024);
-            if (radius > 0.75) chunk.holes.push({ x: ax + dx * where + dz * off, z: az + dz * where - dx * off, r: radius });
+            if (radius > 0.75) {
+              const [hx, hz] = titik(where, off);
+              chunk.holes.push({ x: hx, z: hz, r: radius });
+            }
           }
         }
       }
-      // Sambungan di titik awal supaya tikungan tidak berlubang.
-      if (inside(ax, az)) {
-        const c = local(ax, az, lift - 0.004);
-        const state = kondisi(id, run, r.cls, r.unpaved);
+      // Cakram di ujung jalan (awal dan akhir) supaya pertemuan dengan jalan lain tidak berlubang.
+      for (const [ux, uz, ada] of [[ax, az, awalRuas], [bx, bz, akhirRuas]]) {
+        if (!ada || !inside(ux, uz)) continue;
+        const c = local(ux, uz, lift - 0.004);
+        const state = kondisi(id, run + (ux === ax ? 0 : len), r.cls, r.unpaved);
         const hex = state === TANAH ? 0x9b5b35 : state === RUSAK ? 0x6a625a : state === RETAK ? 0x53514f : r.cls >= 6 ? 0x8d8a83 : 0x3f4249;
         const sasaran = state === TANAH ? tanah : road;
         for (let e = 0; e < 10; e++) {
-          const point = (m) => local(ax + Math.cos((m / 10) * Math.PI * 2) * half, az + Math.sin((m / 10) * Math.PI * 2) * half, lift - 0.004);
+          const point = (m) => local(ux + Math.cos((m / 10) * Math.PI * 2) * half, uz + Math.sin((m / 10) * Math.PI * 2) * half, lift - 0.004);
           sasaran.tri(c, point(e + 1), point(e), hex);
         }
       }
     }
+    // Simpang berlampu: zebra cross dan garis henti di tiap lengan (tiang dan lensa dipasang setelah bangunan).
+    const lampuSimpang = simpangBerlampu(peta, i, j);
+    chunk.simpang = lampuSimpang;
+    for (const S of lampuSimpang)
+      for (const arm of S.arms) {
+        if (arm.cls > 5) continue;
+        const half = KELAS[arm.cls].half, lift = 0.16 + (7 - arm.cls) * 0.012 + 0.025;
+        const dx = Math.sin(arm.yaw), dz = Math.cos(arm.yaw), lx = dz, lz = -dx; // arah lengan dan sisi lateralnya
+        const titik = (d, o) => local(S.x + dx * d + lx * o, S.z + dz * d + lz * o, lift);
+        // Zebra cross hanya di lengan yang cukup terpisah dari lengan lain, supaya belangnya tidak saling tumpang tindih.
+        const terpisah = S.arms.every((o) => o === arm || Math.abs(Math.atan2(Math.sin(o.yaw - arm.yaw), Math.cos(o.yaw - arm.yaw))) > 1);
+        if (terpisah) for (let o = -half + 0.7; o < half - 0.5; o += 1.1) road.quad(titik(S.garis - 3, o), titik(S.garis - 3, o + 0.55), titik(S.garis - 0.6, o), titik(S.garis - 0.6, o + 0.55), 0xe9e9e1, 1);
+        // Garis henti di lajur kiri pengemudi yang datang.
+        road.quad(titik(S.garis, -half + 0.2), titik(S.garis, -0.15), titik(S.garis + 0.35, -half + 0.2), titik(S.garis + 0.35, -0.15), 0xe9e9e1, 1);
+      }
     if (road.pos.length) group.add(road.mesh(roadMat, 9));
     if (tanah.pos.length) group.add(tanah.mesh(dirtMat, 9));
     const kabel = [];
@@ -351,18 +445,20 @@ export class Dunia {
       const ax = p[k], az = p[k + 1], len = Math.hypot(p[k + 2] - ax, p[k + 3] - az);
       if (len < 0.5) continue;
       const dx = (p[k + 2] - ax) / len, dz = (p[k + 3] - az) / len;
+      const jarakDepan = JARAK_DEPAN[r.cls];
+      // Kelompok orang berdiri sekitar satu meter di depan muka bangunan, di luar aspal.
       const addSpot = (type, x, z, side, yaw) => {
-        const depan = side * (spec.half + 1.7);
-        spotAt(type, x + dz * depan, z - dx * depan, yaw);
+        const depan = side * (spec.half + Math.max(1, jarakDepan - 1.1));
+        spotAt(type, x + dz * depan, z - dx * depan, yaw, r.cls >= 5 ? 0.4 : 0.8);
       };
-      const perabot = (x, z, side, half, yaw, r) => {
-        const nama = r < 0.22 ? 'pagarBambu' : r < 0.42 ? 'pagarTembok' : r < 0.52 ? 'potBunga' : r < 0.6 ? 'jemuran' : r < 0.65 ? 'bendera' : r < 0.72 ? 'motorParkir' : r < 0.76 ? 'toren' : r < 0.79 ? 'kandangAyam' : r < 0.82 ? 'umbul' : null;
+      const perabot = (x, z, side, half, yaw, r2, lebarRumah) => {
+        const nama = r2 < 0.22 ? 'pagarBambu' : r2 < 0.42 ? 'pagarTembok' : r2 < 0.52 ? 'potBunga' : r2 < 0.6 ? 'jemuran' : r2 < 0.65 ? 'bendera' : r2 < 0.72 ? 'motorParkir' : r2 < 0.76 ? 'toren' : r2 < 0.79 ? 'kandangAyam' : r2 < 0.82 ? 'umbul' : null;
         if (!nama) return;
-        // Jemuran, toren, dan kandang diletakkan di samping rumah; pagar menempel di tepi jalan.
+        // Jemuran, toren, dan kandang di halaman samping (di luar tembok rumah); pagar dan lainnya di halaman depan.
         const samping = nama === 'jemuran' || nama === 'toren' || nama === 'kandangAyam';
-        const off = side * (half + (samping ? 4.5 : 1.7)), geser = samping ? 4.2 : 0;
+        const off = side * (half + (samping ? jarakDepan + 1 : Math.max(0.9, jarakDepan - 0.6))), geser = samping ? lebarRumah + 1.2 : 0;
         const px = x + dz * off + dx * geser, pz = z - dx * off + dz * geser;
-        if (clearOfRoads(px, pz, 1.1) && this.peta.elevation(px, pz) >= 1.5) place(DETAILS, nama, px, pz, yaw);
+        if (clearOfRoads(px, pz, 0.9) && free(px, pz, 0.5) && this.peta.elevation(px, pz) >= 1.5) place(DETAILS, nama, px, pz, yaw);
       };
       // Titik tanam mengikuti jarak sepanjang ruas, jadi tidak bergantung pada pecahan segmen.
       for (let along = Math.ceil(run / 5.5) * 5.5; along < run + len; along += 5.5) {
@@ -385,10 +481,13 @@ export class Dunia {
           const big = type === 'sekolah' || type === 'spbu' || type === 'pabrik';
           const size = r.cls === 6 ? 0.62 : 1;
           const radius = (big ? 9 : type === 'masjid' ? 7 : 4.4) * size;
-          const off = side * (spec.half + radius + (r.cls === 6 ? 0.9 : 2.4));
+          // Muka depan sejajar di jarak yang hampir sama dari tepi jalan sepanjang ruas, supaya deretannya rapi.
+          const kb = tall ? KOTAK_GEDUNG : kotak(type);
+          const jarak = jarakDepan + (hash(id + 37, step * 2 + side) - 0.5) * (r.cls === 6 ? 0.4 : 0.8);
+          const off = side * (spec.half + jarak + kb[3] * size);
           const bxp = x + dz * off, bzp = z - dx * off;
-          if (this.peta.elevation(bxp, bzp) < 1.5 || !free(bxp, bzp, radius * 0.92) || !clearOfRoads(bxp, bzp, radius * 0.72)) continue;
           const yaw = Math.atan2(x - bxp, z - bzp);
+          if (!letakkanTapak(kb, bxp, bzp, yaw, size, Math.max(0.8, jarak * 0.6))) continue;
           const spbu = type === 'spbu' && !tall;
           chunk.solids.push({ x: bxp, z: bzp, r: radius * 0.85, lewat: spbu });
           if (tall) towers.push({ x: bxp, z: bzp, y: this.y(bxp, bzp), yaw, floors: 3 + Math.floor(hash(id + 31, step) * 6) });
@@ -398,7 +497,7 @@ export class Dunia {
             const rumah = /^(tembok|panggung|bali)/.test(type);
             if (['warung', 'ruko', 'bengkel', 'sekolah', 'masjid'].includes(type)) addSpot(type, x, z, side, yaw);
             else if (rumah && padat >= DESA && hash(id + 53, step * 2 + side) < (padat === DESA ? 0.55 : 0.35)) addSpot('teras', x, z, side, yaw);
-            else if (rumah && r.cls <= 5) perabot(x, z, side, spec.half, yaw, hash(id + 59, step * 2 + side));
+            else if (rumah && r.cls <= 5) perabot(x, z, side, spec.half, yaw, hash(id + 59, step * 2 + side), kb[1] * size);
             const bangunan = { x: bxp, z: bzp, rot: yaw, y: this.y(bxp, bzp), skala: size };
             if (SHELTER_ZONES[type]) chunk.teduh.push({ ...bangunan, type });
             if (rumah) chunk.houses.push({ ...bangunan, type });
@@ -414,7 +513,7 @@ export class Dunia {
         if (r.cls >= 1 && r.cls <= 5 && step % 4 === 2) {
           const padat = peta.densityAt(x, z), peluang = padat === NIAGA ? 0.6 : padat === PADAT ? 0.35 : r.cls <= 3 ? (padat === SEDANG ? 0.2 : padat === DESA ? 0.1 : 0) : 0;
           if (peluang && hash(id + 97, step) < peluang) {
-            const side = hash(id + 98, step) < 0.5 ? -1 : 1, off = side * (spec.half + 1.9);
+            const side = hash(id + 98, step) < 0.5 ? -1 : 1, off = side * (spec.half + 2.5);
             const lx = x + dz * off, lz = z - dx * off;
             if (peta.elevation(lx, lz) >= 1.5) spotAt('lapak', lx, lz, Math.atan2(x - lx, z - lz));
           }
@@ -457,12 +556,12 @@ export class Dunia {
         const padat = peta.densityAt(x, z);
         if (!ISI_DALAM[padat] || hash(seed, 3) > ISI_DALAM[padat] || peta.elevation(x, z) < 1.5) continue;
         const near = roadside(x, z);
-        // Hanya dekat jalan atau gang, tidak di tengah lahan kosong yang luas.
-        if (padat === SEDANG && !near) continue;
-        if (!free(x, z, 3.4) || (near && near.gap < 3.4)) continue;
-        const yaw = near ? Math.atan2(near.x - x, near.z - z) : Math.floor(hash(seed, 4) * 4) * (Math.PI / 2);
+        // Hanya dekat jalan atau gang, dan selalu menghadap jalan terdekat; tidak di lahan kosong yang luas.
+        if (!near || near.gap > 26) continue;
+        const yaw = Math.atan2(near.x - x, near.z - z);
         const type = pilih([['tembok1', 0.34], ['tembok2', 0.33], ['tembok3', 0.3], ['warung', 0.03]], hash(seed, 5));
         const size = 0.62 + hash(seed, 6) * 0.16;
+        if (!letakkanTapak(kotak(type), x, z, yaw, size, 1.4)) continue;
         chunk.solids.push({ x, z, r: 4.2 * size });
         place(BUILDINGS, type, x, z, yaw, [size, size, size]);
         const belakang = { x, z, rot: yaw, y: this.y(x, z), skala: size };
@@ -506,6 +605,42 @@ export class Dunia {
       group.add(mesh);
       return mesh;
     };
+    // Tiang lampu lalu lintas di kiri tiap lengan (arah datang pengemudi) dan lensa menyalanya.
+    const tiangLalin = [], lensa = [];
+    for (const S of lampuSimpang)
+      for (const arm of S.arms) {
+        if (arm.cls > 4) continue;
+        const half = KELAS[arm.cls].half, dx = Math.sin(arm.yaw), dz = Math.cos(arm.yaw);
+        const x = S.x + dx * S.garis - dz * (half + 1), z = S.z + dz * S.garis + dx * (half + 1), y = this.y(x, z);
+        if (!semuaDi([[x, z]], ox, ox + PETAK, oz, oz + PETAK)) continue;
+        tiangLalin.push({ x, z, y, yaw: arm.yaw });
+        lensa.push({ S, sumbu: sumbuArah(arm.yaw, S.yaw0), x: x + dx * 0.3, z: z + dz * 0.3, y, yaw: arm.yaw, warna: null });
+      }
+    if (tiangLalin.length) {
+      const tiang = addInstances(tiangLalinGeo, benda, tiangLalin, () => [1, 1, 1]);
+      bayangan.meshes.push(tiang);
+    }
+    if (lensa.length) {
+      const mesh = new THREE.InstancedMesh(lensaGeo, lensaMat, lensa.length), warnaLensa = new THREE.Color();
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      group.add(mesh);
+      // Lensa yang menyala digeser naik-turun sesuai warnanya: merah di atas, kuning di tengah, hijau di bawah.
+      chunk.lensa = {
+        daftar: lensa,
+        atur: (n, warna) => {
+          const l = lensa[n];
+          if (l.warna === warna) return;
+          l.warna = warna;
+          mesh.setMatrixAt(n, m.compose(pos.set(l.x - ox, l.y + LENSA_Y[warna], l.z - oz), quat.setFromAxisAngle(up, l.yaw), scl.set(1, 1, 1)));
+          mesh.setColorAt(n, warnaLensa.setHex(WARNA_LAMPU[warna]));
+          mesh.instanceMatrix.needsUpdate = true;
+          mesh.instanceColor.needsUpdate = true;
+        },
+      };
+      lensa.forEach((_, n) => chunk.lensa.atur(n, 'merah'));
+    }
+
     // Rumput dan tanaman rendah tidak perlu bayangan.
     const RENDAH = new Set(['rumput', 'padi', 'semak', 'batu', 'patok']);
     for (const { set, name, list } of instances.values()) {
@@ -566,6 +701,24 @@ export class Dunia {
       this.buang(key, chunk);
       this.build(i, j);
     }
+  }
+
+  // Jarak (m) dari titik ke tepi aspal jalan terdekat; negatif = di atas aspal. Infinity bila tidak ada jalan
+  // dalam ±18 m atau petaknya belum dibangun.
+  celah(x, z) {
+    return this.tepiJalan(x, z)?.gap ?? Infinity;
+  }
+
+  // Jalan terdekat dari titik: { gap, x, z, yaw } (titik terdekat di garis tengah dan arah ruasnya), atau null.
+  tepiJalan(x, z) {
+    return this.chunks.get(`${Math.floor(x / PETAK)},${Math.floor(z / PETAK)}`)?.roadside(x, z) ?? null;
+  }
+
+  // Simpang berlampu dalam jarak `jari` m dari titik.
+  simpangDekat(x, z, jari = 55) {
+    const hasil = [];
+    for (const chunk of this.around(x, z)) for (const S of chunk.simpang || []) if (Math.abs(S.x - x) < jari && Math.abs(S.z - z) < jari) hasil.push(S);
+    return hasil;
   }
 
   // Semua penghalang di sekitar titik ini.

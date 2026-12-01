@@ -101,6 +101,7 @@ export class Hud {
         'Kendaraan warga di pekarangan bisa dipinjam, dan kendaraan di jalan bisa dicegat (F saat berjalan kaki). Meminjam baik-baik menambah nama baik; merampas menjatuhkannya dan membuat warga mengejar. Sewaan yang ditinggal jauh kembali sendiri ke pemiliknya. Kendaraan lain tidak ikut tersimpan.',
         'Musik kendaraan, hajatan, dan berteduh sama dengan mode cerita. V memilih lagu, X menggantinya. Saat hujan, berdiri di bawah atap warung, teras, SPBU, pos ronda, atau tenda hajatan lalu tekan U. Ada empat hajatan tiap hari, salah satunya dekat tempat mulai; lokasinya ada di peta (M), dan rutenya bisa dipasang dari panel musik (V).',
         'Motor dilarang masuk tol, jadi rute tidak lewat tol.',
+        'Perempatan besar di kota berlampu merah dengan zebra cross dan garis henti. Kendaraan lain berhenti saat merah. Kalau kamu menerobos saat merah, kamu ditilang Rp15.000 dan nama baikmu turun. Berhentilah sebelum garis putih.',
         'Pelan-pelan di permukiman. Tekan K untuk klakson. Menyenggol warga di atas ±13 km/jam membuatmu membayar biaya berobat dan kehilangan XP.',
         'Malam hari di ruas sepi rawan begal. Kalau tersusul, motormu benar-benar dirampas: lapor, tanya 2 saksi, cari persembunyiannya, lalu telepon polisi dalam 20 menit. Jangan melawan.',
         `Pangkat: ${PANGKAT.map(([xp, n]) => `${n} (${xp} XP)`).join(' → ')}.`,

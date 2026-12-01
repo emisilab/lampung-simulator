@@ -18,6 +18,63 @@ export function decodeRoad(row) {
   return { cls, name, unpaved, pts };
 }
 
+// Data OSM disederhanakan, jadi tikungan berupa garis lurus yang patah. Tiap sudut dibulatkan dengan
+// kurva Bezier. Titik yang dipakai bersama ruas lain (simpang) dan ujung ruas tidak boleh bergeser,
+// supaya sambungan antarjalan dan graf rute tetap utuh.
+const SUDUT_MIN = 0.1; // rad (≈6°): belokan lebih landai dibiarkan
+const SUDUT_TAJAM = 1.0; // rad (≈57°): belokan lebih tajam dibatasi jari-jarinya
+const POTONG_MAKS = 24; // m, panjang potongan di tiap sisi sudut
+const JARI_TAJAM = 10; // m, jari-jari terbesar untuk belokan tajam
+
+export function lengkungkan(pts, tetap) {
+  const n = pts.length / 2;
+  if (n < 3) return Float32Array.from(pts);
+  const out = [pts[0], pts[1]];
+  for (let i = 1; i < n - 1; i++) {
+    const x = pts[i * 2], z = pts[i * 2 + 1];
+    if (tetap(i)) {
+      out.push(x, z);
+      continue;
+    }
+    const ax = x - pts[i * 2 - 2], az = z - pts[i * 2 - 1], bx = pts[i * 2 + 2] - x, bz = pts[i * 2 + 3] - z;
+    const la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+    if (la < 1.5 || lb < 1.5) {
+      out.push(x, z);
+      continue;
+    }
+    const belok = Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz));
+    if (belok < SUDUT_MIN || belok > 2.6) {
+      out.push(x, z);
+      continue;
+    }
+    let d = Math.min(la / 2, lb / 2, POTONG_MAKS);
+    if (belok > SUDUT_TAJAM) d = Math.min(d, JARI_TAJAM * Math.tan(belok / 2));
+    const sx = x - (ax / la) * d, sz = z - (az / la) * d, ex = x + (bx / lb) * d, ez = z + (bz / lb) * d;
+    const langkah = belok < 0.5 ? 2 : belok < 1.05 ? 3 : 4;
+    for (let s = 0; s <= langkah; s++) {
+      const t = s / langkah, q = 1 - t;
+      out.push(q * q * sx + 2 * q * t * x + t * t * ex, q * q * sz + 2 * q * t * z + t * t * ez);
+    }
+  }
+  out.push(pts[n * 2 - 2], pts[n * 2 - 1]);
+  return Float32Array.from(out);
+}
+
+function haluskan(roads) {
+  const dipakai = new Map();
+  const kunciTitik = (x, z) => x * 4194304 + z;
+  for (const road of roads)
+    for (let k = 0; k < road.pts.length; k += 2) {
+      const key = kunciTitik(road.pts[k], road.pts[k + 1]);
+      dipakai.set(key, (dipakai.get(key) || 0) + 1);
+    }
+  for (const road of roads) {
+    const p = road.pts;
+    road.pts = lengkungkan(p, (i) => dipakai.get(kunciTitik(p[i * 2], p[i * 2 + 1])) > 1);
+  }
+  return roads;
+}
+
 function inPolygon(x, z, p) {
   let inside = false;
   for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2)
@@ -30,7 +87,7 @@ export class Peta {
     this.names = names;
     this.grid = grid;
     this.heights = heights;
-    this.roads = roads.map(decodeRoad);
+    this.roads = haluskan(roads.map(decodeRoad));
     this.tiles = new Map(); // petak -> [roadId, titikAwal, jarakDariAwalRuas]
     this.cells = new Map(); // sel -> {lokal, utama}
     this.roads.forEach((road, id) => {
