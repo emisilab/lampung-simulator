@@ -14,7 +14,7 @@ import { simpangBerlampu, sumbuArah } from './lampu-aturan.js';
 
 const RADIUS = 2; // petak detail di tiap arah
 const GROUND_STEP = 25;
-const FAR_CELL = 250, FAR_HALF = 36; // medan jauh ±9 km
+const FAR_CELL = 125, FAR_HALF = 72; // medan jauh ±9 km
 
 // Lapisan permukaan yang sama dengan mode cerita: butiran, basah, genangan, dan daun tertiup angin.
 const benda = surface(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }), 'benda');
@@ -580,6 +580,7 @@ export class Dunia {
         let name = null;
         if (padat === SEPI) {
           const [plant, spacing, chance] = TANAMAN[bentang(x, z, h)];
+          if (plant === 'padi') continue; // sawah dipasang terpisah, rapi dalam kotak
           if ((a * 10) % spacing < 10 && (b * 10) % spacing < 10 && hash(seed, 1) < chance * 0.62) name = plant;
         } else if (padat <= SEDANG && hash(seed, 2) < (padat === DESA ? 0.13 : 0.08)) name = HALAMAN[Math.floor(hash(seed, 3) * HALAMAN.length)];
         else if (hash(seed, 2) < 0.015) name = 'mangga';
@@ -589,6 +590,28 @@ export class Dunia {
         const s = 0.8 + hash(seed, 6) * 0.45;
         place(PLANTS, name, jx, jz, hash(seed, 7) * 6.28, [s, s, s]);
       }
+
+    // Sawah: petak 12 m berderet rapi searah sumbu, rata, dan berjarak dari jalan (tepi jalan tetap rumput).
+    {
+      const S = 12, g0x = Math.floor(ox / S), g0z = Math.floor(oz / S), g1x = Math.ceil((ox + PETAK) / S), g1z = Math.ceil((oz + PETAK) / S);
+      for (let gx = g0x; gx < g1x; gx++)
+        for (let gz = g0z; gz < g1z; gz++) {
+          const x = gx * S + S / 2, z = gz * S + S / 2;
+          if (!inside(x, z)) continue;
+          const h = peta.elevation(x, z);
+          if (h < 3 || peta.densityAt(x, z) !== SEPI || bentang(x, z, h) !== 'sawah' || hash(gx, gz) > 0.93) continue;
+          // Hanya di tanah yang cukup datar: tinggi keempat sudut dan tengahnya selisih kurang dari 0,9 m.
+          const ys = [this.y(x - 6, z - 6), this.y(x + 6, z - 6), this.y(x - 6, z + 6), this.y(x + 6, z + 6), this.y(x, z)];
+          if (Math.max(...ys) - Math.min(...ys) > 0.9) continue;
+          const cx = [[-7, -7], [7, -7], [-7, 7], [7, 7], [0, 0], [0, -7], [0, 7], [-7, 0], [7, 0]];
+          if (!cx.every(([dx, dz]) => clearOfRoads(x + dx, z + dz, 3.5) && peta.elevation(x + dx, z + dz) >= 2)) continue;
+          if (!free(x, z, 8)) continue;
+          // Petak datar: dasar dipasang di tinggi rata-rata supaya tidak miring ke lereng.
+          const rata = ys.reduce((t, n) => t + n, 0) / ys.length;
+          place(PLANTS, 'padi', x, z, 0, [1, 1, 1]);
+          instances.get(kunci(PLANTS) + 'padi').list.at(-1).y = rata;
+        }
+    }
 
     const m = new THREE.Matrix4(), quat = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3();
     // Hanya petak di sekitar pemain yang menghasilkan bayangan.

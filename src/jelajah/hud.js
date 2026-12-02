@@ -1,7 +1,7 @@
 // Tampilan layar mode Jelajah: info jalan, peta kecil, peta provinsi, daftar order, dan aturan.
 import { PETAK } from './peta.js';
-import { KELAS, PANGKAT, JENIS_MISI, pangkat } from './aturan.js';
-import { unproject } from './proyeksi.js';
+import { KELAS, PANGKAT, JENIS_MISI, pangkat, daftarMulai } from './aturan.js';
+import { project, unproject } from './proyeksi.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...children) => {
@@ -80,7 +80,55 @@ export class Hud {
     this.open = name;
     if (name === 'aturan') return this.aturan();
     if (name === 'order') return this.order(game);
+    if (name === 'mulai') return this.mulai(game);
     this.petaBesar(game);
+  }
+
+  // Pilihan titik mulai. Dibuka otomatis pada permainan baru, dan kapan saja lewat G selama tidak sedang order.
+  mulai(game = this.game, pertama = false) {
+    this.open = 'mulai';
+    const bebas = game.bebas?.() ?? true;
+    const pergi = (x, z, nama) => {
+      this.close();
+      game.teleport(x, z);
+      this.banner(nama, pertama ? 'Titik mulai' : 'Pindah tempat');
+      if (pertama) this.panel('aturan');
+    };
+    const tombol = (nama, onclick, kecil = '') => el('button', { disabled: !bebas, textContent: nama + kecil, onclick });
+    const grup = daftarMulai().map(({ grup: nama, titik }) => el('div', {}, el('h3', { textContent: nama }),
+      el('div', { className: 'tempat mulai' }, ...titik.map((t) => {
+        const snap = this.tempat.find((k) => k.id === t.id), p = snap || project(t.lon, t.lat);
+        const jauh = pertama ? '' : ` · ${(Math.hypot(p.x - game.pl.x, p.z - game.pl.z) / 1000).toFixed(1)} km`;
+        return tombol(t.nama, () => pergi(p.x, p.z, t.nama), jauh);
+      }))));
+    const acak = () => {
+      const dasar = this.tempat[Math.floor(Math.random() * this.tempat.length)];
+      for (let n = 0; n < 40; n++) {
+        const x = dasar.x + (Math.random() - 0.5) * 12000, z = dasar.z + (Math.random() - 0.5) * 12000;
+        const dekat = this.peta.nearest(x, z, 400, (c) => c >= 3 && c <= 5);
+        if (dekat) return pergi(dekat.x, dekat.z, 'Jalan acak di Lampung');
+      }
+      pergi(dasar.x, dasar.z, dasar.nama);
+    };
+    const lokasiku = () => {
+      if (!navigator.geolocation) return this.toast('Perangkat ini tidak menyediakan lokasi.', 'bad');
+      this.toast('Mencari lokasimu…');
+      navigator.geolocation.getCurrentPosition(
+        (r) => {
+          const t = project(r.coords.longitude, r.coords.latitude);
+          const dekat = this.peta.nearest(t.x, t.z, 3000);
+          if (!dekat) return this.toast('Lokasimu di luar peta Lampung. Pilih salah satu tempat di daftar.', 'bad');
+          pergi(t.x, t.z, 'Lokasimu sekarang');
+        },
+        () => this.toast('Lokasi tidak bisa dibaca (izin ditolak atau tidak tersedia). Pilih dari daftar.', 'bad'),
+        { timeout: 10000, maximumAge: 60000 },
+      );
+    };
+    this.frame(pertama ? 'Mulai dari mana?' : 'Pindah titik mulai',
+      el('p', { textContent: `Lampung 1:1 luas sekali: dari Bandar Lampung ke Liwa saja lebih dari 140 km garis lurus. Pilih tempat untuk memulai${bebas ? '.' : ' (mati selama order, pencarian, atau pengejaran).'}${pertama ? ' Kamu bisa pindah lagi kapan saja dengan G.' : ''}` }),
+      el('div', { className: 'tempat mulai' }, tombol('Lokasiku sekarang (GPS)', lokasiku), tombol('Jalan acak di Lampung', acak)),
+      ...grup,
+      el('p', { className: 'catatan', textContent: 'Lokasi GPS hanya dipakai di perangkatmu untuk memilih titik mulai dan tidak dikirim ke mana pun. Di luar Lampung, pilih dari daftar.' }));
   }
 
   aturan() {
@@ -95,6 +143,7 @@ export class Hud {
       el('ul', {}, ...[
         'Cerita Begawi sama dengan mode cerita: temui Tamong, kumpulkan sembilan bekal, lalu pukul gong di Menara Siger. Pilih tujuan, misi, dan perjalanan antarkota dari J. Penanda biru = cerita, penanda kuning = order. Antaran nanas memakai jarak asli, waktunya dihitung per ruas. Lumba-lumba (Kiluan) dan Anak Krakatau (Canti) ditempuh dengan perahu dari dermaga.',
         'Kejadian jalanan seperti mode cerita: mampir pos ronda (E) untuk menunggu pagi atau minta teman konvoi, sumbang posko tambal jalan, waspadai orang yang minta tumpangan di ruas sepi malam hari, pelan saat sapi menyeberang atau ada truk amblas. Saat dibuntuti, tekan K: warga di dekatmu akan keluar. Di pusat kota, tukang parkir bisa muncul saat kamu turun.',
+        'G memilih titik mulai: dari kota mana pun di Lampung, lokasi GPS-mu, atau jalan acak. Jarak antarkota di sini nyata, jadi pakai G kalau tidak mau berkendara berjam-jam.',
         'Cari uang dan XP dari order (J): ojek, paket, obat darurat, ekspedisi antarkota, foto, dan survei jalan rusak.',
         'Tabrakan dan lubang mengurangi kondisi motor; lubang aman kalau dilewati di bawah ±40 km/jam. Servis di bengkel seperti di mode cerita: parkir, turun (F), lalu temui montirnya (E); jauh dari bengkel, tekan B untuk tukang tambal. Warung, toko, dan kios SPBU menjual jajanan penambah tenaga. Isi bensin seperti di mode cerita: berhenti di depan pompa SPBU (isi penuh) atau warung eceran (sebotol), lalu tekan E. Satu tangki ±180 km.',
         'F untuk turun dari motor, naik lagi, atau memanggilnya. C membuka studio karakter dan Si Jalu; karaktermu sama dengan di mode cerita. Saat berjalan kaki, tekan E untuk menyapa warga, petugas SPBU, atau mengetok pintu rumah.',
