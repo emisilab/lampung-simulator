@@ -133,12 +133,27 @@ export class Peta {
     }
   }
 
-  // Tinggi tanah mentah (m di atas laut), interpolasi bilinear kisi 250 m.
+  // Tinggi tanah mentah (m di atas laut), interpolasi kubik (Catmull-Rom) kisi 250 m supaya lereng mulus,
+  // tanpa lipatan di garis kisi seperti interpolasi bilinear.
   elevation(x, z) {
     const { x0, z0, cell, w, h } = this.grid;
     const gx = Math.min(w - 1.001, Math.max(0, (x - x0) / cell)), gz = Math.min(h - 1.001, Math.max(0, (z - z0) / cell));
     const i = Math.floor(gx), j = Math.floor(gz), u = gx - i, v = gz - j, a = this.heights;
-    return (a[j * w + i] * (1 - u) + a[j * w + i + 1] * u) * (1 - v) + (a[(j + 1) * w + i] * (1 - u) + a[(j + 1) * w + i + 1] * u) * v;
+    const i0 = i > 0 ? i - 1 : 0, i2 = i + 1, i3 = i + 2 < w ? i + 2 : w - 1;
+    const u2 = u * u, u3 = u2 * u;
+    const c0 = -0.5 * u3 + u2 - 0.5 * u, c1 = 1.5 * u3 - 2.5 * u2 + 1, c2 = -1.5 * u3 + 2 * u2 + 0.5 * u, c3 = 0.5 * u3 - 0.5 * u2;
+    const baris = [0, 0, 0, 0];
+    for (let n = 0; n < 4; n++) {
+      const jj = Math.min(h - 1, Math.max(0, j - 1 + n)) * w;
+      baris[n] = a[jj + i0] * c0 + a[jj + i] * c1 + a[jj + i2] * c2 + a[jj + i3] * c3;
+    }
+    const v2 = v * v, v3 = v2 * v;
+    const hasil = baris[0] * (-0.5 * v3 + v2 - 0.5 * v) + baris[1] * (1.5 * v3 - 2.5 * v2 + 1) + baris[2] * (-1.5 * v3 + 2 * v2 + 0.5 * v) + baris[3] * (0.5 * v3 - 0.5 * v2);
+    // Tidak boleh melampaui nilai terendah dan tertinggi di sekeliling titik (tidak ada bukit atau lubang palsu).
+    const j1 = j + 1 < h ? j + 1 : h - 1;
+    const b0 = a[j * w + i], b1 = a[j * w + i2], b2 = a[j1 * w + i], b3 = a[j1 * w + i2];
+    const lo = Math.min(b0, b1, b2, b3), hi = Math.max(b0, b1, b2, b3);
+    return hasil < lo ? lo : hasil > hi ? hi : hasil;
   }
 
   segments(i, j) {

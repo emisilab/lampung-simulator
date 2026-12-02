@@ -12,7 +12,7 @@ import { ARCHETYPES } from '../src/game/npc-rules.js';
 import { regionOf } from '../src/game/local-rules.js';
 import { converse } from '../src/game/converse.js';
 import { jumlahPejalan, jumlahKendaraan, jenisWarga, jenisKerumunan, rugiSenggol, SAPAAN } from '../src/jelajah/warga-aturan.js';
-import { KELAS, TEMPAT, TANAH, RUSAK, PADAT, SEPI, kondisi, peluangBegal, upah, pangkat, POTONG } from '../src/jelajah/aturan.js';
+import { daftarMulai, MULAI_TAMBAHAN, KELAS, TEMPAT, TANAH, RUSAK, PADAT, SEPI, kondisi, peluangBegal, upah, pangkat, POTONG } from '../src/jelajah/aturan.js';
 import { jenisLalu, punyaKendaraan, campuran, ketemuPengejar } from '../src/jelajah/kendaraan-aturan.js';
 import { VEHICLES } from '../src/core/vehicles.js';
 import { LOKASI, titikAsli, gerbang, waktuRuas, sampai, gabung } from '../src/jelajah/cerita-aturan.js';
@@ -393,4 +393,31 @@ test('simpang berlampu hanya di persimpangan besar, tersebar, dan tetap sama', (
   for (let a = 0; a < kota.length; a++)
     for (let b = a + 1; b < kota.length; b++) assert.ok(Math.hypot(kota[a].x - kota[b].x, kota[a].z - kota[b].z) >= 120, `lampu berdekatan: ${kota[a].key} ${kota[b].key}`);
   assert.equal(simpangBerlampu(peta, 0, 0), simpangBerlampu(peta, 0, 0));
+});
+
+test('pilihan titik mulai: semua tempat ada, tanpa kembar, dan berada di dekat jalan', () => {
+  const grup = daftarMulai();
+  const semua = grup.flatMap((g) => g.titik);
+  assert.ok(semua.every(Boolean));
+  assert.equal(new Set(semua.map((t) => t.id)).size, semua.length);
+  for (const t of TEMPAT) assert.ok(semua.some((k) => k.id === t.id), `${t.id} belum ada di pilihan mulai`);
+  for (const t of MULAI_TAMBAHAN) assert.ok(semua.includes(t));
+  for (const t of semua) {
+    const p = project(t.lon, t.lat);
+    assert.ok(peta.nearest(p.x, p.z, 3000), `${t.nama} jauh dari jalan`);
+  }
+});
+
+test('tinggi tanah kubik: sama di titik kisi dan tidak melampaui tetangganya', () => {
+  const g = peta.grid;
+  for (const [i, j] of [[300, 400], [555, 600], [800, 300]]) {
+    const x = g.x0 + i * g.cell, z = g.z0 + j * g.cell;
+    assert.ok(Math.abs(peta.elevation(x, z) - peta.heights[j * g.w + i]) < 0.01);
+  }
+  for (let n = 0; n < 300; n++) {
+    const x = g.x0 + (200 + (n * 37) % 700) * g.cell + (n % 7) * 31, z = g.z0 + (200 + (n * 53) % 700) * g.cell + (n % 11) * 19;
+    const h = peta.elevation(x, z), i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell);
+    const t = [0, 1].flatMap((a) => [0, 1].map((b) => peta.heights[(j + b) * g.w + i + a]));
+    assert.ok(h >= Math.min(...t) - 1e-6 && h <= Math.max(...t) + 1e-6);
+  }
 });

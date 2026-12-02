@@ -179,6 +179,7 @@ async function boot() {
   const cerita = (game.cerita = new Cerita(game, ui));
   const jalanan = (game.jalanan = new Jalanan(game, ui));
   // Keterangan dan rute di layar: pencarian motor, lalu cerita yang sedang dikerjakan, lalu order.
+  game.bebas = () => !misi.aktif && !misi.curi && !misi.kejar && !game.kendaraan?.kejar && cerita.run?.quest.type !== 'delivery';
   game.info = () => (!misi.curi && !misi.aktif && game.hiburan.info()) || (!misi.curi && (cerita.run || !misi.aktif) && cerita.info()) || misi.info();
   ui.playerName = pelaku.profil.character.name || 'Kamu';
   const rig = (game.rig = new CameraRig(camera, { ground: (x, z) => dunia.y(x, z) }));
@@ -571,7 +572,7 @@ async function boot() {
   game.teleport(pl.x, pl.z);
   loading.remove();
   document.querySelector('#hud').hidden = false;
-  if (!saved) hud.panel('aturan');
+  if (!saved) hud.mulai(game, true);
 
   let last = performance.now(), saveWait = 8, jedaHud = 0, mulut = null;
   // Satu langkah permainan tanpa menggambar, supaya bisa diuji lebih cepat dari waktu nyata.
@@ -593,6 +594,7 @@ async function boot() {
     if (input.hit('KeyH')) hud.toggle('aturan');
     if (input.hit('KeyM')) hud.toggle('peta', game);
     if (input.hit('KeyJ')) hud.toggle('order', game);
+    if (input.hit('KeyG')) hud.toggle('mulai', game);
     if (input.hit('Escape')) hud.close();
     if (!hud.open) {
       bumpWait -= dt;

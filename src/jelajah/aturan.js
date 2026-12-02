@@ -104,6 +104,24 @@ export const TEMPAT = [
   { id: 'siger', nama: 'Menara Siger, Bakauheni', lon: 105.7480, lat: -5.8660 },
 ];
 
+// Titik mulai tambahan selain TEMPAT (kota kecil dan wisata), dikelompokkan untuk pilihan "Mulai dari mana?".
+export const MULAI_TAMBAHAN = [
+  { id: 'terbanggi', nama: 'Terbanggi Besar', lon: 105.23, lat: -4.82 },
+  { id: 'tubaba', nama: 'Tulang Bawang Barat', lon: 105.08, lat: -4.55 },
+  { id: 'pugung', nama: 'Pugung Raharjo', lon: 105.56, lat: -5.12 },
+  { id: 'bagelen', nama: 'Bagelen, Pesawaran', lon: 105.13, lat: -5.4 },
+  { id: 'kiluan', nama: 'Teluk Kiluan', lon: 105.0888, lat: -5.7573 },
+  { id: 'sekalabrak', nama: 'Sekala Brak, Lampung Barat', lon: 104.06, lat: -4.93 },
+  { id: 'tanjungsetia', nama: 'Tanjung Setia, Pesisir Barat', lon: 104.06, lat: -5.31 },
+];
+export const GRUP_MULAI = [
+  { grup: 'Bandar Lampung', ids: ['adipura', 'rajabasa', 'teluk', 'panjang', 'kemiling', 'sukarame', 'bandara', 'bagelen'] },
+  { grup: 'Kota dan kabupaten', ids: ['pringsewu', 'kotaagung', 'metro', 'bandarjaya', 'terbanggi', 'kotabumi', 'menggala', 'tubaba', 'kalianda'] },
+  { grup: 'Pegunungan dan pesisir', ids: ['liwa', 'sekalabrak', 'krui', 'tanjungsetia', 'kiluan', 'pugung', 'siger'] },
+];
+// Titik mulai berkelompok: [{ grup, titik: [{ id, nama, lon, lat }] }].
+export const daftarMulai = () => GRUP_MULAI.map(({ grup, ids }) => ({ grup, titik: ids.map((id) => TEMPAT.find((t) => t.id === id) || MULAI_TAMBAHAN.find((t) => t.id === id)) }));
+
 export const JENIS_MISI = {
   paket: { nama: 'Antar Paket', cerita: 'Paket warga harus sampai sebelum waktunya habis.', perKm: 3200, dasar: 8000, xp: 12 },
   ojek: { nama: 'Ojek Penumpang', cerita: 'Antar dengan halus. Tabrakan dan lubang mengurangi tip.', perKm: 4000, dasar: 6000, xp: 14 },
