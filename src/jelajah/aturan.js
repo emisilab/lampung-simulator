@@ -1,5 +1,6 @@
 // Aturan mode Jelajah 1:1: kelas jalan, kerusakan, kepadatan, begal, misi, dan pangkat.
 // Murni data dan logika supaya bisa dites.
+import { DIFFICULTY } from '../game/modes.js';
 
 // half = setengah lebar perkerasan (m). Lebar dibuat mengikuti kisaran standar jalan Indonesia,
 // bukan hasil ukur tiap ruas. limit = batas laju yang dianjurkan (km/jam).
@@ -143,3 +144,13 @@ export function upah(jenis, meter, { benturan = 0, sisaWaktu = 1 } = {}) {
     xp: Math.round(m.xp * (1 + Math.min(4, meter / 4000))),
   };
 }
+
+// Pilihan grafis: ketajaman gambar, bayangan, dan jarak model penuh (m). 'otomatis' menyesuaikan ketajaman sendiri.
+export const KUALITAS = {
+  otomatis: { nama: 'Otomatis', ratio: 1.5, bayangan: true, lod: 420 },
+  tinggi: { nama: 'Tinggi', ratio: 1.5, bayangan: true, lod: 420 },
+  sedang: { nama: 'Sedang', ratio: 1.1, bayangan: true, lod: 330 },
+  hemat: { nama: 'Hemat', ratio: 0.85, bayangan: false, lod: 250 },
+};
+
+export const tingkat = (settings) => DIFFICULTY[settings?.level] || DIFFICULTY.menengah;

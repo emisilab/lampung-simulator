@@ -1,0 +1,9 @@
+/* Menu jeda Jelajah 1:1: baris pilihan bergaya sama dengan mode cerita. */
+.modes { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.mode-row { display: grid; grid-template-columns: 64px 1fr; align-items: start; gap: 8px; }
+.mode-row > span { font-size: 12px; font-weight: 800; padding-top: 6px; text-transform: uppercase; letter-spacing: .06em; color: var(--emas); }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { font-size: 12.5px; padding: 5px 9px; border-width: 1px; border-color: rgba(242,185,40,.55); background: rgba(76,17,18,.9); border-radius: 6px; }
+.seg button[aria-pressed="true"] { background: var(--emas); color: var(--tinta); border-color: #ffe08a; font-weight: 800; }
+.mode-note { font-size: 12.5px; line-height: 1.4; min-height: 36px; }
+.panel .modes { background: var(--merah-tua); color: var(--krem); border-radius: 10px; padding: 10px; }

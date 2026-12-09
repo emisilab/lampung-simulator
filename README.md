@@ -21,6 +21,18 @@ Keluargamu akan menggelar Begawi, dan Tamong butuh sembilan bekal dari sembilan 
 
 Tangkapan layar diambil dari versi 2.4.0.
 
+## Jelajah 1:1 (peta penuh)
+
+Mode kedua yang dibuka dari layar judul lewat tombol **Jelajah 1:1**. Petanya peta asli Lampung dengan skala 1:1: 1 meter di game sama dengan 1 meter di dunia nyata. Simpanannya terpisah dari mode cerita.
+
+- Jalan dari OpenStreetMap, sekitar 45.500 km dengan kelas jalan tol, nasional, provinsi, kabupaten, desa, lingkungan, dan gang. Ketinggian tanah dari data satelit. Kreditnya ada di `public/peta/LISENSI.md`.
+- Dua puluh lima titik mulai (kota, kabupaten, pesisir) atau lokasi GPS perangkatmu, lalu bebas ke mana saja.
+- Isi mode cerita ikut ada: cerita Tamong dan sembilan bekal, perjalanan antarkota, perahu ke Kiluan dan Anak Krakatau, SPBU, bengkel, warung, begal yang merampas motor, lampu lalu lintas, warga, hajatan, musik, dan berteduh saat hujan.
+- Order bebas (ojek, paket, obat, survei, foto) dengan upah dan pangkat. Order yang sedang jalan dan kejaran begal ikut tersimpan.
+- **Menu jeda (`Esc`)**: grafis (Otomatis, Tinggi, Sedang, Hemat), tingkat kesulitan, begal, musik, suara, Pustaka (`L`), dan studio karakter (`C`).
+- Grafis **Otomatis** menurunkan ketajaman gambar sendiri kalau permainan terasa berat. Petak yang jauh digambar sebagai balok ringan, bayangan hanya untuk benda yang dekat, dan petak baru dibangun bertahap supaya tidak tersendat.
+- Belum ada: teman jalan, koin jalanan dan toko oleh-oleh, serta masuk ke dalam rumah.
+
 ## Isi game
 
 - 12 daerah, 9 misi, 12 pantun tersembunyi, dan 5 dermaga.

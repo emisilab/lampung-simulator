@@ -171,7 +171,7 @@ export class Jalanan {
   // true kalau begal tidak boleh muncul sekarang.
   aman() {
     const run = this.game.cerita?.run;
-    return this.konvoi > 0 || !!this.game.cerita?.pesta || run?.quest.type === 'escort' || run?.sisa != null || !!this.posDekat(60);
+    return this.game.state.settings?.begal === false || this.konvoi > 0 || !!this.game.cerita?.pesta || run?.quest.type === 'escort' || run?.sisa != null || !!this.posDekat(60);
   }
 
   begalMulai() {

@@ -54,6 +54,30 @@ function rakit(daftar) {
   return merged;
 }
 
+// Versi ringan sebuah model untuk petak yang jauh: dua balok berwarna (bagian bawah dan atas), 24 segitiga.
+// Warna dan ukuran diambil dari model aslinya, jadi siluet di kejauhan tetap mirip.
+const proksiCache = new Map();
+function proksi(geo) {
+  if (proksiCache.has(geo)) return proksiCache.get(geo);
+  const pos = geo.attributes.position, col = geo.attributes.color;
+  let ymin = Infinity, ymax = -Infinity;
+  for (let i = 0; i < pos.count; i++) (ymin = Math.min(ymin, pos.getY(i)), (ymax = Math.max(ymax, pos.getY(i))));
+  const batas = ymin + (ymax - ymin) * 0.6;
+  const pita = [0, 1].map(() => ({ x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity, y0: Infinity, y1: -Infinity, r: 0, g: 0, b: 0, n: 0 }));
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i), p = pita[y > batas ? 1 : 0];
+    p.x0 = Math.min(p.x0, pos.getX(i)); p.x1 = Math.max(p.x1, pos.getX(i));
+    p.z0 = Math.min(p.z0, pos.getZ(i)); p.z1 = Math.max(p.z1, pos.getZ(i));
+    p.y0 = Math.min(p.y0, y); p.y1 = Math.max(p.y1, y);
+    if (col) (p.r += col.getX(i), (p.g += col.getY(i)), (p.b += col.getZ(i)));
+    p.n++;
+  }
+  const kotak = pita.filter((p) => p.n).map((p) => [Math.max(0.2, p.x1 - p.x0), Math.max(0.2, p.y1 - p.y0), Math.max(0.2, p.z1 - p.z0), col ? new THREE.Color(p.r / p.n, p.g / p.n, p.b / p.n).getHex() : 0x999999, (p.x0 + p.x1) / 2, (p.y0 + p.y1) / 2, (p.z0 + p.z1) / 2]);
+  const hasil = rakit(kotak);
+  proksiCache.set(geo, hasil);
+  return hasil;
+}
+
 // Gedung bertingkat untuk pusat kota: tinggi diatur lewat skala instance (1 unit = 1 lantai).
 const gedungGeo = rakit([[9, 0.55, 8, 0xd9d4c8, 0, 0.275, 0], [8.7, 0.45, 7.7, 0x3f6076, 0, 0.775, 0]]);
 
@@ -152,6 +176,7 @@ export class Dunia {
     this.peta = peta;
     this.chunks = new Map();
     this.queue = [];
+    this.antrianJauh = [];
     this.center = null;
     this.farAt = null;
     this.blockers = []; // [x, z, r] area bangunan khusus
@@ -236,7 +261,14 @@ export class Dunia {
     this.farAt = { x: ox, z: oz };
   }
 
+  // Membangun satu petak sekaligus (dipakai saat pindah tempat dan membangun ulang).
   build(i, j) {
+    const kerja = this.bangunBertahap(i, j);
+    while (!kerja.next().done);
+  }
+
+  // Petak dibangun bertahap: tiap `yield` memberi kesempatan menggambar bingkai, supaya tidak tersendat saat masuk petak baru.
+  *bangunBertahap(i, j) {
     const peta = this.peta;
     const ox = i * PETAK, oz = j * PETAK;
     const group = new THREE.Group();
@@ -333,9 +365,12 @@ export class Dunia {
       if (!chunk.spots.some((o) => Math.hypot(o.x - sx, o.z - sz) < 4.5)) chunk.spots.push({ type, x: sx, z: sz, yaw });
     };
 
+    yield;
     // Jalan: pita per potongan 10 m, lalu bangunan dan tiang di tepinya.
     const road = new Quads(), tanah = new Quads();
+    let langkah = 0;
     for (const [id, k, run] of peta.segments(i, j)) {
+      if (++langkah % 14 === 0) yield;
       const r = peta.roads[id], p = r.pts, spec = KELAS[r.cls];
       const ax = p[k], az = p[k + 1], bx = p[k + 2], bz = p[k + 3];
       const len = Math.hypot(bx - ax, bz - az);
@@ -418,6 +453,7 @@ export class Dunia {
         }
       }
     }
+    yield;
     // Simpang berlampu: zebra cross dan garis henti di tiap lengan (tiang dan lensa dipasang setelah bangunan).
     const lampuSimpang = simpangBerlampu(peta, i, j);
     chunk.simpang = lampuSimpang;
@@ -437,9 +473,12 @@ export class Dunia {
     if (tanah.pos.length) group.add(tanah.mesh(dirtMat, 9));
     const kabel = [];
 
+    yield;
     // Bangunan di tepi jalan: jalan besar diisi dulu supaya mukanya menghadap jalan utama.
     const segs = [...peta.segments(i, j)].sort((a, b) => peta.roads[a[0]].cls - peta.roads[b[0]].cls);
+    langkah = 0;
     for (const [id, k, run] of segs) {
+      if (++langkah % 14 === 0) yield;
       const r = peta.roads[id], p = r.pts, spec = KELAS[r.cls];
       if (r.cls === 0 || r.cls === 7) continue;
       const ax = p[k], az = p[k + 1], len = Math.hypot(p[k + 2] - ax, p[k + 3] - az);
@@ -547,6 +586,7 @@ export class Dunia {
       }
     }
 
+    yield;
     // Rumah di belakang deretan depan: hanya di permukiman, supaya kota terasa sepadat aslinya.
     const ISI_DALAM = { [SEDANG]: 0.5, [PADAT]: 0.92, [NIAGA]: 0.7 };
     for (let a = 0; a < 42; a++)
@@ -570,6 +610,7 @@ export class Dunia {
         else chunk.houses.push({ ...belakang, type });
       }
 
+    yield;
     // Tanaman: pekarangan di permukiman, kebun utuh di luar kota.
     for (let a = 0; a < 50; a++)
       for (let b = 0; b < 50; b++) {
@@ -591,6 +632,7 @@ export class Dunia {
         place(PLANTS, name, jx, jz, hash(seed, 7) * 6.28, [s, s, s]);
       }
 
+    yield;
     // Sawah: petak 12 m berderet rapi searah sumbu, rata, dan berjarak dari jalan (tepi jalan tetap rumput).
     {
       const S = 12, g0x = Math.floor(ox / S), g0z = Math.floor(oz / S), g1x = Math.ceil((ox + PETAK) / S), g1z = Math.ceil((oz + PETAK) / S);
@@ -614,6 +656,7 @@ export class Dunia {
     }
 
     const m = new THREE.Matrix4(), quat = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3();
+    yield;
     // Hanya petak di sekitar pemain yang menghasilkan bayangan.
     const bayangan = { x: ox + PETAK / 2, z: oz + PETAK / 2, meshes: [], dekat: false };
     chunk.casters = [bayangan];
@@ -666,12 +709,15 @@ export class Dunia {
 
     // Rumput dan tanaman rendah tidak perlu bayangan.
     const RENDAH = new Set(['rumput', 'padi', 'semak', 'batu', 'patok']);
+    chunk.lod = [];
     for (const { set, name, list } of instances.values()) {
       const made = prefab(set, name);
       const geo = made.body || made.geometry || made;
-      const mesh = addInstances(geo, set === PLANTS && name !== 'batu' ? daun : benda, list, (it) => it.scale);
+      const bahan = set === PLANTS && name !== 'batu' ? daun : benda;
+      const mesh = addInstances(geo, bahan, list, (it) => it.scale);
       if (!RENDAH.has(name)) bayangan.meshes.push(mesh);
-      if (made.glow) addInstances(made.glow, glowMat, list, (it) => it.scale);
+      const glow = made.glow ? addInstances(made.glow, glowMat, list, (it) => it.scale) : null;
+      chunk.lod.push({ mesh, glow, geo, bahan, rendah: RENDAH.has(name) });
     }
     if (towers.length) addInstances(gedungGeo, benda, towers.map((t) => ({ ...t })), (t) => [1, t.floors * 3.2, 1]);
     if (kabel.length) {
@@ -680,11 +726,67 @@ export class Dunia {
       group.add(new THREE.LineSegments(garis, wireMat));
     }
 
+    const antik = this.chunks.get(`${i},${j}`);
+    if (antik) this.buang(`${i},${j}`, antik);
     this.scene.add(group);
     this.chunks.set(`${i},${j}`, chunk);
+    if (this.pos) this.aturLod(chunk, this.pos.x, this.pos.z);
+  }
+
+  // Petak jauh digambar sebagai satu jaring balok ringan (satu panggilan gambar per petak) yang dirakit dari posisi tiap benda.
+  rakitJauh(chunk) {
+    const m = new THREE.Matrix4(), v = new THREE.Vector3(), nrm = new THREE.Matrix3();
+    const daftar = chunk.lod.filter((e) => !e.rendah);
+    const total = daftar.reduce((n, e) => n + proksi(e.geo).attributes.position.count * e.mesh.count, 0);
+    const pos = new Float32Array(total * 3), normal = new Float32Array(total * 3), color = new Float32Array(total * 3);
+    let at = 0;
+    for (const e of daftar) {
+      const g = proksi(e.geo), p = g.attributes.position, nn = g.attributes.normal, c = g.attributes.color;
+      for (let k = 0; k < e.mesh.count; k++) {
+        m.fromArray(e.mesh.instanceMatrix.array, k * 16);
+        nrm.getNormalMatrix(m);
+        for (let i = 0; i < p.count; i++, at += 3) {
+          v.fromBufferAttribute(p, i).applyMatrix4(m).toArray(pos, at);
+          v.fromBufferAttribute(nn, i).applyMatrix3(nrm).normalize().toArray(normal, at);
+          v.fromBufferAttribute(c, i).toArray(color, at);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    geo.computeBoundingSphere();
+    chunk.jauh = new THREE.Mesh(geo, benda);
+    chunk.jauh.visible = false;
+    chunk.group.add(chunk.jauh);
+  }
+
+  // Tingkat detail petak menurut jaraknya dari pemain: model penuh di dekat, balok ringan di jauh.
+  aturLod(chunk, x, z) {
+    const dx = Math.max(chunk.i * PETAK - x, 0, x - (chunk.i + 1) * PETAK), dz = Math.max(chunk.j * PETAK - z, 0, z - (chunk.j + 1) * PETAK);
+    const d = Math.hypot(dx, dz);
+    const dekatKe = this.lodDekat || 420;
+    let jauh = d >= dekatKe;
+    // Jaring jauh dirakit satu petak per bingkai; sebelum jadi, petak tetap digambar lengkap.
+    if (jauh && !chunk.jauh && chunk.lod?.length) {
+      if (!chunk.antri) (chunk.antri = true), this.antrianJauh.push(chunk);
+      jauh = false;
+    }
+    if (chunk.jauh) chunk.jauh.visible = jauh;
+    for (const e of chunk.lod || []) {
+      const dekat = d < (e.rendah ? dekatKe * 0.4 : dekatKe);
+      e.mesh.visible = dekat;
+      if (e.glow) e.glow.visible = d < dekatKe;
+    }
   }
 
   update(x, z, budget = 1) {
+    this.pos = { x, z };
+    if (!this.lodAt || Math.hypot(this.lodAt.x - x, this.lodAt.z - z) > 15) {
+      this.lodAt = { x, z };
+      for (const chunk of this.chunks.values()) this.aturLod(chunk, x, z);
+    }
     const ci = Math.floor(x / PETAK), cj = Math.floor(z / PETAK);
     if (!this.farAt || Math.hypot(this.farAt.x - x, this.farAt.z - z) > 2000) this.buildFar(x, z);
     if (this.center !== `${ci},${cj}`) {
@@ -692,14 +794,43 @@ export class Dunia {
       this.queue = [];
       for (let a = -RADIUS; a <= RADIUS; a++)
         for (let b = -RADIUS; b <= RADIUS; b++)
-          if (!this.chunks.has(`${ci + a},${cj + b}`)) this.queue.push([ci + a, cj + b, a * a + b * b]);
+          if (!this.chunks.has(`${ci + a},${cj + b}`) && !(this.kerja && this.kerjaPetak[0] === ci + a && this.kerjaPetak[1] === cj + b)) this.queue.push([ci + a, cj + b, a * a + b * b]);
       this.queue.sort((p, q) => p[2] - q[2]);
       for (const [key, chunk] of this.chunks)
         if (Math.max(Math.abs(chunk.i - ci), Math.abs(chunk.j - cj)) > RADIUS + 1) this.buang(key, chunk);
     }
-    for (let n = 0; n < budget && this.queue.length; n++) {
-      const [i, j] = this.queue.shift();
-      this.build(i, j);
+    // Satu petak dikerjakan bertahap dalam jatah waktu tiap bingkai; budget > 1 (pindah tempat) membangun langsung.
+    let dibangun = 0;
+    if (budget > 1) {
+      if (this.kerja) (this.queue.unshift(this.kerjaPetak), (this.kerja = null));
+      for (; dibangun < budget && this.queue.length; dibangun++) {
+        const [i, j] = this.queue.shift();
+        this.build(i, j);
+      }
+    } else {
+      const mulai = performance.now();
+      do {
+        if (!this.kerja) {
+          const next = this.queue.shift();
+          if (!next) break;
+          this.kerja = this.bangunBertahap(next[0], next[1]);
+          this.kerjaPetak = next;
+        }
+        dibangun = 1;
+        if (this.kerja.next().done) {
+          this.kerja = null;
+          const [i, j] = this.kerjaPetak;
+          const ci2 = Math.floor(x / PETAK), cj2 = Math.floor(z / PETAK);
+          if (Math.max(Math.abs(i - ci2), Math.abs(j - cj2)) > RADIUS + 1) this.buang(`${i},${j}`, this.chunks.get(`${i},${j}`));
+        }
+      } while (performance.now() - mulai < 5);
+    }
+    while (!dibangun && this.antrianJauh.length) {
+      const chunk = this.antrianJauh.shift();
+      if (this.chunks.get(`${chunk.i},${chunk.j}`) !== chunk) continue;
+      this.rakitJauh(chunk);
+      this.aturLod(chunk, x, z);
+      break;
     }
     this.sea.position.x = x;
     this.sea.position.z = z;
