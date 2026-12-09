@@ -507,7 +507,13 @@ function titleScreen() {
     h('button', { onclick: () => { audio.unlock(); openPustaka(); } }, 'Pustaka Lampung (Knowledge Base)'),
     h('button', { onclick: () => { audio.unlock(); openHelp(); } }, 'Cara main'),
   );
-  actions.replaceChildren(modePicker(() => saved && save(state)), ...buttons);
+  // Pintu ke mode peta penuh: simpanannya terpisah dari mode cerita.
+  let adaJelajah = false;
+  try {
+    adaJelajah = !!localStorage.getItem('lampung-jelajah-v1');
+  } catch {}
+  const jelajah = h('button', { class: 'big', onclick: () => { location.href = './jelajah.html'; } }, adaJelajah ? 'Lanjut Jelajah 1:1 (peta asli Lampung)' : 'Jelajah 1:1: keliling peta asli Lampung');
+  actions.replaceChildren(h('small', {}, 'Mode peta penuh'), jelajah, h('small', {}, 'Mode cerita (peta ringkas)'), modePicker(() => saved && save(state)), ...buttons);
   ui.show('#loading', false);
   ui.show('#title', true);
 }

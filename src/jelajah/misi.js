@@ -38,6 +38,28 @@ export class Misi {
       return g;
     });
     this.pulihkan(game.state.curi);
+    this.pulihkanJalan(game.state);
+  }
+
+  // Order yang sedang jalan dan kejaran begal ikut disimpan, supaya memuat ulang tidak membatalkannya.
+  dataAktif() {
+    if (!this.aktif) return null;
+    const { rute, ...data } = this.aktif;
+    return data;
+  }
+
+  dataKejar() {
+    return this.kejar ? { jarak: this.kejar.jarak, waktu: this.kejar.waktu } : null;
+  }
+
+  pulihkanJalan({ order, kejar }) {
+    if (this.curi) return;
+    const { pl, peta } = this.game;
+    if (order?.judul) this.aktif = { ...order, rute: order.tujuan ? peta.route(pl, order.tujuan) : null };
+    if (kejar && !this.game.state.jalanKaki) {
+      this.mulaiKejar(Math.min(140, Math.max(30, kejar.jarak || 60)), { diam: true });
+      this.kejar.waktu = kejar.waktu || 0;
+    }
   }
 
   // Pencarian motor ikut disimpan, supaya memuat ulang game tidak mengembalikan motor.

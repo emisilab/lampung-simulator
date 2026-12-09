@@ -7,7 +7,7 @@
     "url": "git+https://github.com/joeinus134131/lampung-simulator.git"
   },
   "private": true,
-  "version": "2.4.0",
+  "version": "2.5.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { Peta, lengkungkan } from '../src/jelajah/peta.js';
 import { sudutTapak, titikUji, bertumpuk, didalamTapak, semuaDi } from '../src/jelajah/tapak.js';
 import { fase, PANJANG_SIKLUS, lajuLampu, hadang, simpangBerlampu, sumbuArah } from '../src/jelajah/lampu-aturan.js';
+import { KUALITAS, tingkat } from '../src/jelajah/aturan.js';
 import { project } from '../src/jelajah/proyeksi.js';
 import { lajur, lajuAman, rugiBentur, ujung, selisihSudut, sambungan, pilihArah, posisiJalur } from '../src/jelajah/lalu.js';
 import { bodyContact } from '../src/core/physics.js';
@@ -420,4 +421,20 @@ test('tinggi tanah kubik: sama di titik kisi dan tidak melampaui tetangganya', (
     const t = [0, 1].flatMap((a) => [0, 1].map((b) => peta.heights[(j + b) * g.w + i + a]));
     assert.ok(h >= Math.min(...t) - 1e-6 && h <= Math.max(...t) + 1e-6);
   }
+});
+
+test('pilihan grafis: makin hemat, makin tajam berkurang dan jarak model penuh mengecil', () => {
+  const urut = ['tinggi', 'sedang', 'hemat'].map((k) => KUALITAS[k]);
+  for (let n = 1; n < urut.length; n++) {
+    assert.ok(urut[n].ratio < urut[n - 1].ratio);
+    assert.ok(urut[n].lod < urut[n - 1].lod);
+  }
+  assert.equal(KUALITAS.hemat.bayangan, false);
+  assert.ok(KUALITAS.otomatis.ratio >= KUALITAS.tinggi.ratio);
+});
+
+test('tingkat kesulitan jatuh ke menengah kalau pengaturan kosong atau salah', () => {
+  assert.equal(tingkat(null), tingkat({ level: 'menengah' }));
+  assert.equal(tingkat({ level: 'tidakada' }), tingkat({ level: 'menengah' }));
+  assert.ok(tingkat({ level: 'pemula' }).assist > tingkat({ level: 'menengah' }).assist);
 });

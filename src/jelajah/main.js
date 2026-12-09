@@ -6,7 +6,7 @@ import { Misi } from './misi.js';
 import { Hud } from './hud.js';
 import { project } from './proyeksi.js';
 import { lajur, lajuAman, rugiBentur, ujung, selisihSudut, sambungan, pilihArah, posisiJalur } from './lalu.js';
-import { KELAS, NAMA_KONDISI, NAMA_KEPADATAN, TEMPAT, RUSAK, TANAH, kondisi, malam } from './aturan.js';
+import { KUALITAS, tingkat, KELAS, NAMA_KONDISI, NAMA_KEPADATAN, TEMPAT, RUSAK, TANAH, kondisi, malam } from './aturan.js';
 import { motorbike, person, sit, talkPerson, angkot, truck, bus, bake } from '../world/models.js';
 import { Audio } from '../core/audio.js';
 import { Sky } from '../world/sky.js';
@@ -19,7 +19,6 @@ import { UI } from '../ui/ui.js';
 import { Voice } from '../core/voice.js';
 import { CameraRig } from '../actors/player.js';
 import { VEHICLES } from '../core/vehicles.js';
-import { DIFFICULTY } from '../game/modes.js';
 import { buildCustomizer } from '../ui/customizer.js';
 import { Pelaku, simpanKarakter } from './pelaku.js';
 import { Obrolan } from './obrolan.js';
@@ -31,6 +30,7 @@ import { Perahu } from './perahu.js';
 import { Jalanan } from './jalanan.js';
 import { Hiburan } from './hiburan.js';
 import { Lampu } from './lampu.js';
+import { Jeda } from './jeda.js';
 import '../studio.css';
 import { MAKS_KENDARAAN, ramaiJalan, jumlahKendaraan, rugiSenggol } from './warga-aturan.js';
 import { menaraSiger, tuguGajah } from '../world/landmarks.js';
@@ -40,7 +40,7 @@ import { clamp, damp, angleDamp } from '../core/math.js';
 
 const SAVE = 'lampung-jelajah-v1';
 const TANGKI_METER = 180000; // motor bebek: kira-kira 4 liter x 45 km
-const fresh = () => ({ cuaca: 'otomatis', x: null, z: null, yaw: 0, jam: 7.2, uang: 50000, xp: 0, bensin: 100, kondisi: 100, tempuh: 0, selesai: 0, motorBekas: false, curi: null, jalanKaki: false, motor: null, rep: 50, rapport: {}, homes: {}, riddleAt: 0, solved: [], character: null, wardrobe: [], cerita: null, day: 0, hajatanSeed: 0, tujuanHajatan: null, settings: null });
+const fresh = () => ({ cuaca: 'otomatis', x: null, z: null, yaw: 0, jam: 7.2, uang: 50000, xp: 0, bensin: 100, kondisi: 100, tempuh: 0, selesai: 0, motorBekas: false, curi: null, jalanKaki: false, motor: null, rep: 50, rapport: {}, homes: {}, riddleAt: 0, solved: [], character: null, wardrobe: [], cerita: null, day: 0, order: null, kejar: null, quizSolved: [], hajatanSeed: 0, tujuanHajatan: null, settings: null });
 
 async function boot() {
   const loading = document.querySelector('#loading');
@@ -85,7 +85,8 @@ async function boot() {
   });
 
   // Landmark. Menara Siger berdiri di titik aslinya di bukit di atas Bakauheni.
-  const landmark = (model, x, z, rot, radius) => {
+  const landmark = (asli, x, z, rot, radius) => {
+    const model = bake(asli); // ratusan kotak digabung jadi beberapa mesh
     let top = -Infinity;
     for (const [dx, dz] of [[0, 0], [radius, 0], [-radius, 0], [0, radius], [0, -radius]]) top = Math.max(top, dunia.y(x + dx * 0.6, z + dz * 0.6));
     model.position.set(x, top, z);
@@ -138,7 +139,7 @@ async function boot() {
     },
     save() {
       // Kendaraan lain tidak ikut disimpan: memuat ulang dimulai dengan jalan kaki di tempat itu.
-      Object.assign(state, { x: pl.x, z: pl.z, yaw: pl.yaw, curi: misi.dataCuri(), jalanKaki: pl.jalanKaki || !!game.kendaraan?.dipakai, motor: game.pelaku?.dataMotor() ?? null });
+      Object.assign(state, { x: pl.x, z: pl.z, yaw: pl.yaw, curi: misi.dataCuri(), order: misi.dataAktif(), kejar: misi.dataKejar(), jalanKaki: pl.jalanKaki || !!game.kendaraan?.dipakai, motor: game.pelaku?.dataMotor() ?? null });
       if (pl.perahu) Object.assign(state, game.perahu.posisiSimpan());
       try {
         localStorage.setItem(SAVE, JSON.stringify(state));
@@ -187,6 +188,34 @@ async function boot() {
   // Musik kendaraan, berteduh, dan hajatan dari mode cerita.
   const hiburan = (game.hiburan = new Hiburan(game, ui));
   const lampu = (game.lampu = new Lampu(game));
+  state.settings = { kualitas: 'otomatis', level: 'menengah', begal: true, sfx: true, voice: true, ...state.settings };
+
+  // ---------- Grafis ----------
+  // 'otomatis' mengikuti kecepatan gambar: ketajaman turun kalau berat dan naik lagi kalau ringan.
+  let ratio = Math.min(devicePixelRatio, KUALITAS.otomatis.ratio), emaDt = 1 / 60, jedaRatio = 4;
+  const pasangRatio = (r) => {
+    ratio = r;
+    renderer.setPixelRatio(r);
+    renderer.setSize(innerWidth, innerHeight, false);
+  };
+  function terapkan() {
+    const s = state.settings, q = KUALITAS[s.kualitas] || KUALITAS.otomatis;
+    pasangRatio(Math.min(devicePixelRatio, q.ratio));
+    sky.sun.castShadow = q.bayangan;
+    dunia.lodDekat = q.lod;
+    dunia.lodAt = null;
+    audio.setMusic(s.music);
+    audio.setSfx(s.sfx);
+    voice.setEnabled(s.voice);
+    ui.autoNext = true;
+  }
+  function sesuaikanRatio(dtMentah, dt) {
+    emaDt += (Math.min(dtMentah, 0.1) - emaDt) * 0.04;
+    if (state.settings.kualitas !== 'otomatis' || document.hidden || (jedaRatio -= dt) > 0) return;
+    const maks = Math.min(devicePixelRatio, KUALITAS.otomatis.ratio);
+    if (emaDt > 0.024 && ratio > 0.8) (pasangRatio(Math.max(0.8, ratio - 0.15)), (jedaRatio = 2.5));
+    else if (emaDt < 0.0185 && ratio < maks) (pasangRatio(Math.min(maks, ratio + 0.1)), (jedaRatio = 8));
+  }
 
   // ---------- Lalu lintas (lajur kiri) ----------
   // Seperti jalanan Lampung: sebagian besar motor, lalu angkot/mobil, truk, dan bus.
@@ -420,7 +449,7 @@ async function boot() {
     if (!axis.y && Math.abs(pl.v) < 1.5) pl.v = 0;
     pl.steer = damp(pl.steer || 0, axis.x, axis.x ? 6.5 : 9, dt);
     const rem = input.down('Space');
-    const turn = cornering(pl.v, pl.steer, surface, DIFFICULTY.menengah.assist, rem && Math.abs(pl.v) > 4, badan.turnRadius, badan.maxYaw);
+    const turn = cornering(pl.v, pl.steer, surface, tingkat(state.settings).assist, rem && Math.abs(pl.v) > 4, badan.turnRadius, badan.maxYaw);
     pl.yaw -= turn.yaw * dt;
     pl.belok = turn.yaw;
     pl.lean = damp(pl.lean, leanAngle(pl.v, turn.yaw), 9, dt);
@@ -449,7 +478,7 @@ async function boot() {
     }
     const moved = Math.hypot(pl.x - ox, pl.z - oz);
     state.tempuh += moved;
-    game.tangki = Math.max(0, game.tangki - (moved / TANGKI_METER) * 100 * mods.fuelUseMul * badan.fuel);
+    game.tangki = Math.max(0, game.tangki - (moved / TANGKI_METER) * 100 * mods.fuelUseMul * tingkat(state.settings).fuelUse * badan.fuel);
     pl.y = damp(pl.y, dunia.y(pl.x, pl.z) + (onRoad ? 0.22 : 0), 14, dt);
     pl.padat = peta.densityAt(pl.x, pl.z);
   }
@@ -477,6 +506,13 @@ async function boot() {
     if (neduh) list.push(neduh);
     return list.filter(([key], i) => list.findIndex((a) => a[0] === key) === i);
   }
+
+  const jeda = (game.jeda = new Jeda(game, ui, {
+    terapkan,
+    bukaStudio: () => bukaStudio(),
+    bukaBantuan: () => (ui.close(), hud.toggle('aturan')),
+  }));
+  terapkan();
 
   // ---------- Studio karakter & Si Jalu, sama dengan mode cerita ----------
   function bukaStudio() {
@@ -511,6 +547,24 @@ async function boot() {
     weather.mode = state.cuaca = mode;
     weather.snap();
   };
+  // Orang, kendaraan, dan benda lepas hanya membuang bayangan kalau dekat pemain: setiap bayangan menggambar ulang modelnya.
+  let jedaBayangan = 0;
+  function bayanganDekat(dt) {
+    if ((jedaBayangan -= dt) > 0) return;
+    jedaBayangan = 0.3;
+    const petak = new Set([...dunia.chunks.values()].map((c) => c.group));
+    for (const o of scene.children) {
+      if (!o.isGroup || petak.has(o) || Math.abs(o.position.x) + Math.abs(o.position.z) < 1) continue;
+      const dekat = Math.hypot(o.position.x - pl.x, o.position.z - pl.z) < 45;
+      if (o.userData.bayangDekat === dekat) continue;
+      o.userData.bayangDekat = dekat;
+      o.traverse((m) => {
+        if (!m.isMesh) return;
+        m.userData.bayangAsli ??= m.castShadow;
+        m.castShadow = dekat && m.userData.bayangAsli;
+      });
+    }
+  }
   let waktu = 0;
   function atmosfer(dt) {
     waktu += dt;
@@ -531,6 +585,7 @@ async function boot() {
     pelaku.ponco(hiburan.shelter ? 0 : weather.rain);
     audio.rain(weather.rain, !!hiburan.shelter);
     dunia.shadows(pl.x, pl.z);
+    bayanganDekat(dt);
 
     // Cipratan, debu, dan asap dari roda motor serta kendaraan di dekatnya.
     const bawah = { wet: weather.wet, dry: 0.5 };
@@ -595,7 +650,8 @@ async function boot() {
     if (input.hit('KeyM')) hud.toggle('peta', game);
     if (input.hit('KeyJ')) hud.toggle('order', game);
     if (input.hit('KeyG')) hud.toggle('mulai', game);
-    if (input.hit('Escape')) hud.close();
+    if (input.hit('Escape')) hud.open ? hud.close() : jeda.buka();
+    if (input.hit('KeyL') && !hud.open) jeda.pustaka();
     if (!hud.open) {
       bumpWait -= dt;
       state.jam = (state.jam + dt / 60) % 24; // satu jam game = satu menit nyata
@@ -647,8 +703,9 @@ async function boot() {
   }
 
   function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const mentah = (now - last) / 1000, dt = Math.min(0.05, mentah);
     last = now;
+    sesuaikanRatio(mentah, dt);
     step(dt);
 
     pelaku.gambar(dt, now / 1000, ui.busy ? 0 : pl.belok || 0);
